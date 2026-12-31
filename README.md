@@ -1,5 +1,7 @@
 # AI 日程协同管理
 
+[打开在线演示](https://sans-a-trombone-lover.github.io/ai-scheduling-demo/)
+
 明天 15:30，设计思维小组约你到图书馆复盘一小时。你的计算思维小组讨论要到 16:00 才结束。怎样找出三个人都愿意参加的一小时？
 
 ## 离线打开
