@@ -1,0 +1,1660 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>日程 Agent · 协同周历</title>
+<style>
+/* 布局思路：三栏桌面应用。左栏是今天和 Agent 状态，中间是周历，右栏是消息与 Agent 方案 */
+:root{
+  --bg:#eaeeeb; --surface:#fbfcfa; --raised:#ffffff;
+  --ink:#18221f; --muted:#5d6b66; --line:#d3dbd6;
+  --accent:#0f6b57; --accent-soft:#d8ebe4; --on-accent:#ffffff;
+  --warn:#a84a12; --warn-soft:#f8e5d4;
+  --course:#3b568a; --course-soft:#dfe6f4;
+  --personal:#774580; --personal-soft:#efe1f0;
+  --danger:#b3261e;
+  --font-body:"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+  --font-num:"Bahnschrift","DIN Alternate","Roboto Condensed","Microsoft YaHei UI",sans-serif;
+  --hh:48px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#0f1513; --surface:#171f1c; --raised:#1e2824;
+    --ink:#e5ebe7; --muted:#93a29c; --line:#2b3632;
+    --accent:#52c4a5; --accent-soft:#153a31; --on-accent:#06231b;
+    --warn:#f0a468; --warn-soft:#3f291a;
+    --course:#a3b9e4; --course-soft:#1e2a41;
+    --personal:#d6a8db; --personal-soft:#35233a;
+    --danger:#ff8a80;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0f1513; --surface:#171f1c; --raised:#1e2824;
+  --ink:#e5ebe7; --muted:#93a29c; --line:#2b3632;
+  --accent:#52c4a5; --accent-soft:#153a31; --on-accent:#06231b;
+  --warn:#f0a468; --warn-soft:#3f291a;
+  --course:#a3b9e4; --course-soft:#1e2a41;
+  --personal:#d6a8db; --personal-soft:#35233a;
+  --danger:#ff8a80;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.5 var(--font-body);
+  display:grid;grid-template-columns:228px minmax(0,1fr) 372px;overflow:hidden}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.num{font-family:var(--font-num);font-variant-numeric:tabular-nums}
+h1,h2,h3{margin:0;font-weight:600;text-wrap:balance}
+
+/* ---------- 左栏 ---------- */
+.side{background:var(--surface);border-right:1px solid var(--line);padding:18px 16px;
+  display:flex;flex-direction:column;gap:20px;overflow-y:auto;min-height:0}
+.brand{display:flex;align-items:center;gap:10px}
+.brand .mark{width:30px;height:30px;border-radius:8px;background:var(--accent);color:var(--on-accent);
+  display:grid;place-items:center;font-weight:700;font-size:15px}
+.brand b{font-size:15px}
+.brand small{display:block;color:var(--muted);font-size:11px;line-height:1.2}
+.today-big{display:flex;align-items:baseline;gap:8px}
+.today-big .d{font-size:44px;line-height:1;font-family:var(--font-num);font-weight:600}
+.today-big .w{color:var(--muted);font-size:13px}
+.sec-title{font-size:11px;letter-spacing:.08em;color:var(--muted);margin-bottom:8px}
+.agenda{display:flex;flex-direction:column;gap:6px;list-style:none;margin:0;padding:0}
+.agenda li{display:grid;grid-template-columns:42px 1fr;gap:8px;font-size:13px;align-items:baseline}
+.agenda .t{color:var(--muted)}
+.agenda .empty{grid-column:1/-1;color:var(--muted)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
+.dot.course{background:var(--course)}.dot.personal{background:var(--personal)}
+.dot.agent{background:var(--accent)}.dot.deadline{background:var(--warn)}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--bg);border-radius:8px;padding:3px;gap:3px}
+.seg button{border:0;background:transparent;border-radius:6px;padding:6px 0;font-size:13px;color:var(--muted)}
+.seg button[aria-pressed="true"]{background:var(--raised);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12);font-weight:600}
+.mode-note{font-size:12px;color:var(--muted);margin-top:8px}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;margin-top:12px}
+.switch input{appearance:none;width:36px;height:20px;border-radius:10px;background:var(--line);position:relative;cursor:pointer;margin:0;flex:none;transition:background .15s}
+.switch input::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--raised);transition:transform .15s}
+.switch input:checked{background:var(--accent)}
+.switch input:checked::after{transform:translateX(16px)}
+.log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;font-size:12px}
+.log li{display:grid;grid-template-columns:36px 1fr;gap:6px}
+.log .t{color:var(--muted)}
+.cfg{display:flex;flex-direction:column;gap:6px;margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.cfg[hidden]{display:none}
+.cfg label{font-size:11px;color:var(--muted)}
+.cfg input,.cfg select{width:100%;border:1px solid var(--line);border-radius:6px;padding:4px 8px;background:var(--raised);font-size:12px}
+.cfg .row{display:flex;gap:10px;margin-top:4px;flex-wrap:wrap}
+.cfg select{color:var(--ink)}
+.cfg input[hidden]{display:none}
+.cfg .btn{padding:4px 9px;font-size:12px}
+.cfg-status{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.cfg-status.ok{color:var(--accent)}.cfg-status.bad{color:var(--warn)}
+.via{font-size:11px;color:var(--muted)}
+.via.bad{color:var(--warn)}
+.demo-note{margin-top:auto;font-size:11px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
+
+/* ---------- 周历 ---------- */
+.cal{display:flex;flex-direction:column;min-width:0;min-height:0}
+.cal-bar{display:flex;align-items:center;gap:12px;padding:14px 20px;flex-wrap:wrap}
+.cal-bar h1{font-size:19px}
+.cal-bar .stats{color:var(--muted);font-size:13px;margin-left:auto}
+.nav{display:flex;gap:4px}
+.btn{border:1px solid var(--line);background:var(--raised);border-radius:7px;padding:5px 11px;font-size:13px}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.ghost{background:transparent}
+.btn:disabled{opacity:.5;cursor:default}
+.cal-head{display:grid;grid-template-columns:50px repeat(7,minmax(0,1fr));border-bottom:1px solid var(--line);padding-right:10px}
+.cal-head .dh{padding:6px 8px 8px;font-size:12px;color:var(--muted);display:flex;align-items:baseline;gap:6px}
+.cal-head .dh b{font-family:var(--font-num);font-size:18px;color:var(--ink);font-weight:600}
+.cal-head .dh.today b{background:var(--accent);color:var(--on-accent);border-radius:6px;padding:0 6px}
+.cal-scroll{flex:1;overflow-y:scroll;min-height:0;scrollbar-width:thin}
+.grid{display:grid;grid-template-columns:50px repeat(7,minmax(0,1fr));position:relative;margin:8px 0 16px}
+.gutter{position:relative}
+.gutter span{position:absolute;right:8px;transform:translateY(-50%);font-size:11px;color:var(--muted);font-family:var(--font-num)}
+.col{position:relative;border-left:1px solid var(--line);
+  background:repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px var(--hh))}
+.col.today{background-color:color-mix(in srgb,var(--accent-soft) 35%,transparent)}
+.ev{position:absolute;left:3px;right:3px;border-radius:6px;padding:3px 7px;font-size:12px;line-height:1.3;
+  overflow:hidden;border:0;text-align:left;border-left:3px solid;display:block}
+.ev.w2{right:50%}.ev.w2.l1{left:50%;right:3px}
+.ev b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ev span{color:var(--muted);font-family:var(--font-num);font-size:11px}
+.ev.course{background:var(--course-soft);border-color:var(--course)}
+.ev.personal{background:var(--personal-soft);border-color:var(--personal)}
+.ev.agent{background:var(--accent-soft);border-color:var(--accent)}
+.ev.ghost{background:transparent;border:1.5px dashed var(--accent);pointer-events:none}
+.ev.ghost.clash{border-color:var(--warn);background:color-mix(in srgb,var(--warn-soft) 60%,transparent)}
+.ev.ghost em{font-style:normal;font-size:10px;color:var(--accent);font-weight:600}
+.ev.ghost.clash em{color:var(--warn)}
+.ev.flash{animation:flash 1.4s ease-out}
+@keyframes flash{0%{box-shadow:0 0 0 4px var(--accent)}100%{box-shadow:0 0 0 0 transparent}}
+.dl{position:absolute;left:0;right:0;height:0;border-top:2px solid var(--warn);border-left:0;border-right:0;border-bottom:0;background:none;padding:0;z-index:2}
+.dl i{position:absolute;right:2px;bottom:1px;font-style:normal;font-size:10px;font-weight:600;background:var(--warn);color:var(--raised);
+  padding:0 5px;border-radius:4px 4px 0 0;max-width:96%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.dl.ghost{border-top-style:dashed;pointer-events:none}
+.nowline{position:absolute;left:0;right:0;border-top:2px solid var(--danger);z-index:3;pointer-events:none}
+.nowline::before{content:"";position:absolute;left:-4px;top:-5px;width:8px;height:8px;border-radius:50%;background:var(--danger)}
+.pop{position:fixed;z-index:20;width:240px;background:var(--raised);border:1px solid var(--line);border-radius:10px;
+  padding:12px 14px;box-shadow:0 8px 28px rgba(0,0,0,.18);font-size:13px}
+.pop h3{font-size:14px;margin-bottom:4px}
+.pop p{margin:2px 0;color:var(--muted)}
+.pop .row{display:flex;justify-content:flex-end;gap:6px;margin-top:10px}
+.btn.danger{color:var(--danger)}
+
+/* ---------- 右栏 ---------- */
+.inbox{background:var(--surface);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.inbox-bar{display:flex;align-items:center;gap:8px;padding:14px 16px 10px}
+.inbox-bar h2{font-size:15px}
+.inbox-bar .count{background:var(--accent);color:var(--on-accent);border-radius:10px;font-size:11px;padding:0 7px;font-weight:600}
+.inbox-bar .btn{margin-left:auto}
+.msgs{flex:1;overflow-y:auto;padding:4px 16px 16px;display:flex;flex-direction:column;gap:10px;min-height:0;scrollbar-width:thin}
+.msg{background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:11px 12px;display:flex;flex-direction:column;gap:8px}
+.msg.done,.msg.ignored{background:transparent}
+.msg.ignored .body{color:var(--muted)}
+.msg .meta{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.msg .meta b{color:var(--ink);font-weight:600}
+.app{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--muted)}
+.msg .body{margin:0;font-size:13px;overflow-wrap:anywhere}
+.msg .acts{display:flex;gap:6px;flex-wrap:wrap}
+.state{font-size:12px;color:var(--accent);font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.state.mute{color:var(--muted);font-weight:400}
+.linkbtn{border:0;background:none;padding:0;color:var(--accent);text-decoration:underline;font-size:12px}
+.thinking{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px}
+.pulse{width:8px;height:8px;border-radius:50%;background:var(--accent);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.plan{border-top:1px dashed var(--line);padding-top:9px;display:flex;flex-direction:column;gap:8px}
+.plan .label{font-size:11px;color:var(--muted);letter-spacing:.06em}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{font-size:11px;background:var(--bg);border-radius:5px;padding:1px 7px}
+.chip i{font-style:normal;color:var(--muted);margin-right:4px}
+.plan-items{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.plan-items li{display:flex;gap:6px;align-items:baseline}
+.plan-items .when{font-family:var(--font-num);white-space:nowrap}
+.plan input.title{width:100%;border:1px solid var(--line);border-radius:6px;padding:4px 8px;background:var(--surface);font-size:13px}
+.notes{margin:0;padding-left:16px;font-size:12px;color:var(--muted)}
+.clash{background:var(--warn-soft);border-radius:8px;padding:8px 10px;font-size:12px;display:flex;flex-direction:column;gap:5px}
+.clash strong{color:var(--warn)}
+.clash .reply{background:var(--raised);border-radius:6px;padding:6px 8px;margin:0}
+.composer{border-top:1px solid var(--line);padding:12px 16px 14px;display:flex;flex-direction:column;gap:8px}
+.composer textarea{width:100%;resize:none;height:58px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--raised);font-size:13px}
+.composer .row{display:flex;align-items:center;gap:8px}
+.composer .hint{font-size:11px;color:var(--muted);flex:1}
+
+@media (max-width:1180px){body{grid-template-columns:200px minmax(0,1fr) 320px}}
+@media (max-width:900px){
+  body{display:block;overflow:auto}
+  .side,.inbox{border:0;border-bottom:1px solid var(--line)}
+  .cal-scroll{overflow-y:visible}
+  .cal{padding:0 0 8px}
+  .msgs{overflow:visible}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<style>/* Desktop workspace and compact mobile views */
+:root{--hh:54px;--bg:#f5f7f9;--line:#e0e6e9;--surface:#f9fbfb;--ink:#162d35;--muted:#61757e;--raised:white;--accent:#007668;--accent-soft:#d5f3e9;--course-soft:#e6edfd;--course:#365dba;--personal-soft:#ebe6ff;--personal:#7451bc;--warn-soft:#fff0dc;--warn:#a64906}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10191e;--surface:#182329;--ink:#eaf3f4;--line:#304047;--raised:#202f35;--accent:#66dec4;--muted:#a2b9bf;--personal-soft:#342b48;--course-soft:#21324b;--accent-soft:#15453c;--warn-soft:#432f20}}
+[hidden],.demo .live,.demo #userBtn{display:none!important}
+body{grid-template-rows:61px minmax(0,1fr);grid-template-columns:clamp(200px,16vw,264px) minmax(0,1fr) clamp(338px,27vw,464px);height:100dvh}
+#popHost{position:fixed;z-index:22}
+.mast,.identity,.mast nav,.actions,.legend,.foot,.meetLink,.times{display:flex;align-items:center}
+.mast{grid-column:1/-1;background:#102f35;color:#fff;padding:0 1.45vw;gap:3vw}
+.identity{font-size:18px;font-weight:700;gap:9px}
+.stamp{display:grid;place-items:center;height:30px;width:30px;background:#92ebcf;color:#103a39;border-radius:9px;font:bold 23px system-ui}
+.mast nav{gap:6px;height:100%}
+.mast button,.mast a,#tour button{border:0;background:none;font-size:13px;color:#d2e4e6;padding:8px 13px;border-radius:7px;text-decoration:none;white-space:nowrap}
+.mast button:hover,.mast a:hover,#tour button:hover{background:#ffffff20}
+body[data-view=calendar] button[data-view=calendar],body[data-view=messages] button[data-view=messages],body[data-view=settings] button[data-view=settings]{color:white;background:#ffffff21;font-weight:600}
+.actions{margin-left:auto;gap:7px}
+.actions a{color:#98efd6;border:1px solid #487471;padding:6px 11px}
+#badge{color:#9ff4db}
+.side{gap:20px;scrollbar-width:thin;padding:18px 16px}
+.side .today-big{border-bottom:1px solid var(--line);padding-bottom:16px}
+.agenda{gap:10px}
+.agenda .t{font-family:var(--font-num)}
+.sec-title,.plan .label{font-size:12px;font-weight:600}
+#tour{background:#11463f;color:white;border-radius:13px;padding:15px}
+#tour small{color:#a5e9d1}
+#tour h2{font-size:17px;margin-top:9px}
+#tour p{font-size:12px;line-height:1.8;color:#e1efed;margin:7px 0 13px}
+#tour #focusConflict{background:#b0f4de;color:#113e38;font-weight:600;padding:6px 10px}
+#tour #demoReset{padding:6px 8px}
+.cal{background:var(--raised)}
+.cal-bar{padding:19px 19px 8px}
+.stats{font-size:12px!important}
+.legend{font-size:12px;color:var(--muted);gap:18px;padding:3px 20px 12px;flex-wrap:wrap}
+.legend span:last-child{margin-left:auto}
+.cal-head{background:var(--surface);border-top:1px solid var(--line);padding-right:0}
+.cal-head .dh{justify-content:center;flex-wrap:wrap;gap:4px;padding:9px 0}
+.ev{padding:3px 6px}
+.ev.course{color:var(--course)}.ev.personal{color:var(--personal)}.ev.agent{color:var(--accent)}
+.ev.ghost{background:color-mix(in srgb,var(--accent-soft) 42%,transparent)}
+.ev.ghost.clash{left:28%;z-index:1;background:var(--warn-soft);color:var(--warn)}
+.ev.ghost.clash b,.ev.ghost.clash span{display:none}
+.ev.ghost.clash em{font-weight:700;font-size:11px;white-space:normal}
+.ev.ghost:not(.clash){z-index:2}
+.ev b{white-space:normal;overflow-wrap:anywhere}
+.inbox-bar{padding:18px 16px 11px}
+.msgs{gap:12px}
+.msg{padding:14px;gap:11px;border-radius:13px}
+.msg.proposed{border-color:color-mix(in srgb,var(--accent) 48%,var(--line));box-shadow:0 3px 14px #07352a09}
+.msg .body{font-size:14px;line-height:1.65}
+.msg .app{border:none;background:var(--accent-soft);color:var(--accent);font-weight:600}
+.msg .meta span:last-child{margin-left:auto}
+.chip{font-size:12px;padding:3px 6px}
+.btn{padding:7px 11px}
+.linkbtn{text-decoration:none}
+.linkbtn:hover{text-decoration:underline}
+.meetLink{border:0;background:var(--accent);border-radius:8px;color:var(--on-accent);font-weight:600;padding:9px 13px;justify-content:space-between;font-size:14px}
+.meetLink:hover{filter:brightness(1.1)}
+.meetLink span{font:20px/1 system-ui}
+.clash{line-height:1.65}
+.plan .acts .primary[data-alt]{background:var(--raised);color:var(--accent)}
+.pop{overflow-wrap:anywhere;max-height:260px;overflow:auto}
+.pop .source{border-top:1px solid var(--line);padding:6px 0;margin-top:6px}
+.cfg form{display:grid;gap:6px}
+.cfg .row{gap:6px}
+#alertBar{position:fixed;top:76px;left:50%;transform:translateX(-50%);z-index:25;padding:12px 16px;background:var(--warn-soft);color:var(--warn);box-shadow:0 4px 18px #102f3520;border-radius:10px;cursor:pointer}
+#group{width:min(760px,96vw);max-height:93dvh;border-radius:20px;border:1px solid var(--line);padding:30px;background:var(--raised);color:var(--ink);box-shadow:0 20px 80px #051c2a33;overflow:auto}
+#group::backdrop{background:#081b238c;backdrop-filter:blur(4px)}
+.exit{position:absolute;right:18px;top:16px;background:var(--bg);border:none;border-radius:50%;height:32px;width:32px;font-size:22px;line-height:1}
+#group h2{margin:9px 0 6px;letter-spacing:-.5px;font-size:25px;overflow-wrap:anywhere}
+#group p,.subline{color:var(--muted);line-height:1.75;font-size:13px;overflow-wrap:anywhere}
+#group p#groupError{color:var(--danger);margin-bottom:0}
+#group small{display:block;color:var(--accent);font-weight:600}
+#group .btn{padding:10px 16px;font-size:14px}
+#group blockquote{margin:15px 0;background:var(--warn-soft);padding:12px 16px;border-left:3px solid var(--warn);overflow-wrap:anywhere}
+.foot,.times{gap:10px;flex-wrap:wrap;margin-top:15px}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px;margin-top:19px}
+.fields label{font-size:13px;color:var(--muted);min-width:0}
+.fields input,.fields select{margin-top:6px;padding:10px 11px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink);width:100%;font:14px var(--font-body);height:43px}
+.fields .wide,.fields button{grid-column:1/-1}
+.pollRow{width:100%;padding:16px 2px;text-align:left;border:0;background:none;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.pollRow b{margin-right:12px}
+.pollRow span{color:var(--accent);float:right}
+.matrix{overflow:auto;margin:20px 0 16px}
+.matrix table{border-spacing:3px;width:100%;font-size:13px;text-align:center}
+.matrix td,.matrix th{min-width:63px;padding:10px 4px;border-radius:6px}
+.matrix th:first-child{position:sticky;left:0;background:var(--raised);max-width:104px;overflow-wrap:anywhere;text-align:left}
+.matrix td{background:var(--bg);color:var(--muted)}
+.matrix .free{background:var(--accent-soft);color:var(--accent)}
+.matrix .good{background:var(--accent);color:var(--on-accent)}
+#group .matrix th small{color:inherit;opacity:.8;font-weight:400}
+#group summary{cursor:pointer;font-weight:600}
+.times label{position:relative}
+.times input{position:absolute;opacity:0}
+.times span{display:block;cursor:pointer;padding:8px 10px;border-radius:8px;font:13px var(--font-num);border:1px solid var(--line)}
+.times input:checked+span{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.times input:checked+span:before{content:'✓ '}
+.times input:disabled+span{text-decoration:line-through;opacity:.55;cursor:default}
+.times input:focus-visible+span{outline:2px solid var(--course)}
+#share{margin-top:16px}
+.outcome{background:var(--accent-soft);padding:16px 20px;border-radius:12px;margin:18px 0}
+@media(max-width:1120px){.mast{gap:1vw}.cal-bar h1{font-size:16px}.legend{gap:10px}.stats{display:none}.cal-bar{padding:12px}.mast button{padding:7px 10px}}
+@media(min-width:901px){.mast nav button[data-view=messages],.mast nav button[data-view=settings]{display:none}}
+@media(max-width:900px){
+  body{display:flex;flex-direction:column;overflow:hidden}
+  .mast{flex:none;flex-wrap:wrap;height:auto;padding:10px 14px 0;gap:8px}
+  .mast nav{order:3;width:100%;height:47px;justify-content:space-between}
+  .mast nav button{padding:8px 9px}
+  .identity{font-size:16px}
+  .actions button{display:none}
+  .actions a{font-size:12px}
+  .side,.cal,.inbox{flex:1;min-height:0;overflow:auto;display:none}
+  body[data-view=calendar] .cal,body[data-view=settings] .side,body[data-view=messages] .inbox{display:flex}
+  .cal-scroll,.msgs{overflow:auto}
+  .cal{position:relative;padding-bottom:0}
+  #calHead,#calScroll{min-width:694px}
+  .cal-bar,.legend{position:sticky;left:0;flex:none;gap:6px}
+  .legend{font-size:11px;padding:2px 12px 12px}
+  .cal-bar h1{font-size:14px}
+  .cal-bar .nav{margin-left:auto}
+  .nav button{padding:5px 8px}
+  .msgs{padding-bottom:30px}
+  #group{padding:20px 16px}
+  .fields{gap:12px 10px}
+  .fields input,.fields select{padding:6px;font-size:14px}
+  .matrix table{font-size:12px}
+  .matrix td,.matrix th{min-width:52px}
+  .inbox-bar,.composer{flex:none}
+  .composer{padding-bottom:max(10px,env(safe-area-inset-bottom))}
+}
+</style>
+</head>
+<body data-view="calendar">
+<header class="mast">
+  <div class="identity"><span class="stamp">✓</span>日程 Agent</div>
+  <nav><button data-view="calendar">我的周历</button><button data-view="messages">收件箱</button><button id="groupBtn">小组约时间<span id="badge"></span></button><button data-view="settings">我的</button></nav>
+  <div class="actions"><button id="newEvent">＋ 添加日程</button><button id="userBtn">账号与同步</button><a id="switchSpace" href="?demo=1">课堂演示</a></div>
+</header>
+<dialog id="group"><div id="groupContent"></div><p role="status" id="groupError"></p></dialog>
+<div id="alertBar" role="status" hidden></div>
+
+<aside class="side">
+  <section id="tour" hidden>
+    <small>课堂演示 · 示例数据</small>
+    <h2 id="tourTitle">和组员约一次复盘</h2>
+    <p id="tourCopy">明天 15:30 有人约你开会，但你已有一场讨论。试试找出三个人都能来的时间。</p>
+    <button id="focusConflict">查看冲突</button><button id="demoReset">重置</button>
+  </section>
+  <div>
+    <div class="today-big"><span class="d" id="todayNum"></span><span class="w" id="todayTxt"></span></div>
+  </div>
+  <div><div class="sec-title">今天</div><ul class="agenda" id="agToday"></ul></div>
+  <div><div class="sec-title">明天</div><ul class="agenda" id="agTmr"></ul></div>
+  <div class="live">
+    <div class="sec-title">AGENT 接入</div>
+    <div class="seg" role="group" aria-label="Agent 接入方式">
+      <button id="modeLocal" data-act="mode" data-mode="local" aria-pressed="true">本地规则</button>
+      <button id="modeCloud" data-act="mode" data-mode="cloud" aria-pressed="false">云端模型</button>
+    </div>
+    <div class="mode-note" id="modeNote"></div>
+    <button class="linkbtn" data-act="cfg" id="cfgToggle" style="margin-top:6px">云端模型设置</button>
+    <form class="cfg" id="cfg" hidden>
+      <label for="cfgProf">已保存的配置</label>
+      <select id="cfgProf"></select>
+      <div class="row" style="margin-top:0"><button class="linkbtn" type="button" data-act="cfgadd">新增配置</button><button class="linkbtn" type="button" data-act="cfgdel">删除当前配置</button></div>
+      <label for="cfgName">配置名称</label><input id="cfgName" autocomplete="off" placeholder="例如：DeepSeek">
+      <label for="cfgBase">接口地址</label><input id="cfgBase" autocomplete="off" spellcheck="false" placeholder="https://api.deepseek.com">
+      <label for="cfgModelSel">模型</label>
+      <select id="cfgModelSel"></select>
+      <input id="cfgModel" autocomplete="off" spellcheck="false" placeholder="手动填写模型名" hidden>
+      <div class="row" style="margin-top:0"><button class="linkbtn" type="button" data-act="cfgmodels">获取可用模型</button><button class="linkbtn" type="button" data-act="cfgmanual" id="cfgManual">手动填写</button></div>
+      <label for="cfgKey">API Key（只保存在这台电脑的浏览器里）</label><input id="cfgKey" type="password" autocomplete="off" placeholder="sk-...">
+      <div class="row"><button class="btn primary" type="submit">保存</button><button class="btn" type="button" data-act="cfgtest">测试连接</button></div>
+      <div class="cfg-status" id="cfgStatus"></div>
+    </form>
+    <label class="switch" for="autoSw"><span>无冲突时自动排入</span><input type="checkbox" id="autoSw"></label>
+  </div>
+  <div class="live">
+    <div class="sec-title">消息采集</div>
+    <label class="switch"><span>接收本机微信采集记录</span><input id="wechatEnabled" type="checkbox"></label>
+    <div id="wechatStatus" class="mode-note" role="status">未开启接收</div>
+    <a href="http://localhost:8788" target="_blank" rel="noopener">打开本机采集器控制页</a>
+    <button class="btn" id="notifyBtn" data-act="notifications">读取系统通知</button>
+    <div class="mode-note" id="notifyStatus" role="status" aria-live="polite">点击后导入通知中心现有消息，由你选择是否交给 Agent；仅能读取系统实际收到的通知。</div>
+  </div>
+  <div><div class="sec-title">AGENT 记录</div><ul class="log" id="log"></ul></div>
+  <section class="cfg live" aria-label="账号与同步">
+    <strong id="accountName">未登录 · 本机访客数据</strong>
+    <form id="accountForm">
+      <label for="loginName">账号</label><input id="loginName" autocomplete="username" minlength="3" maxlength="64" required>
+      <label for="loginPassword">密码</label><input id="loginPassword" type="password" autocomplete="current-password" minlength="8" maxlength="200" required>
+      <div class="row"><button class="btn" value="login">登录</button><button class="btn" value="register">注册</button></div>
+    </form>
+    <div class="row"><button class="btn" id="syncNow" hidden>立即同步</button><button class="btn" id="logoutAccount" hidden>退出账号</button></div>
+    <div id="syncStatus" role="status" aria-live="polite">正在连接账号服务…</div>
+    <div id="syncChoices" hidden><button class="btn" id="useRemote">采用服务端版本</button><button class="btn" id="useLocal">采用本机版本</button></div>
+  </section>
+  <section class="cfg" aria-label="日程编辑">
+    <strong>添加／编辑日程</strong><div id="reminderStatus" role="status" aria-live="polite">页面打开时提醒未来 10 分钟内开始的日程</div>
+    <form id="eventForm">
+      <input type="hidden" id="eventId">
+      <label for="eventTitle">标题</label><input id="eventTitle" required maxlength="100">
+      <label for="eventDate">日期</label><input id="eventDate" type="date" required>
+      <label for="eventStart">开始</label><input id="eventStart" type="time" value="09:00" required>
+      <label for="eventEnd">结束</label><input id="eventEnd" type="time" value="10:00" required>
+      <label for="eventLocation">地点</label><input id="eventLocation" maxlength="200">
+      <label for="eventKind">类型</label><select id="eventKind"><option value="personal">个人日程</option><option value="course">课程</option></select>
+      <button class="btn" type="submit">保存日程</button>
+    </form>
+    <button class="btn" id="editEvent">编辑当前选中的日程</button>
+  </section>
+  <section class="cfg live" aria-label="数据管理">
+    <strong>数据管理</strong>
+    <button class="btn" id="backupExport">导出 JSON 备份</button>
+    <label for="backupImport">导入 JSON 备份（替换当前数据）</label><input id="backupImport" type="file" accept=".json,application/json">
+    <button class="btn" id="calendarExport">导出日历 ICS</button>
+    <button class="btn" id="loadDemo" data-act="loadDemo">载入演示数据</button>
+    <button class="btn" id="clearDemo">清空当前工作区</button>
+    <div>新账号使用空工作区。访客示例可先导出，再登录导入。</div>
+  </section>
+  <div class="demo-note live">原型版：初始课表和消息为示例数据；系统通知可手动导入。云端模型负责理解消息，找空档和冲突检测由本地程序完成。本地解析使用规则引擎。</div>
+</aside>
+
+<main class="cal">
+  <div class="cal-bar">
+    <h1 id="weekTitle"></h1>
+    <div class="nav">
+      <button class="btn" data-act="week" data-d="-1" aria-label="上一周">‹</button>
+      <button class="btn" data-act="week" data-d="0">本周</button>
+      <button class="btn" data-act="week" data-d="1" aria-label="下一周">›</button>
+    </div>
+    <div class="stats" id="stats"></div>
+  </div>
+  <div class="legend"><span><i class="dot course"></i>课程</span><span><i class="dot personal"></i>个人</span><span><i class="dot agent"></i>已排入</span><span><i class="dot deadline"></i>截止</span><span>虚线为待确认方案</span></div>
+  <div class="cal-head" id="calHead"></div>
+  <div class="cal-scroll" id="calScroll"><div class="grid" id="grid"></div></div>
+</main>
+
+<section class="inbox">
+  <div class="inbox-bar">
+    <h2>收到的消息</h2><span class="count" id="pending"></span>
+    <button class="btn" id="simBtn" data-act="sim">模拟收到新消息</button>
+  </div>
+  <div class="msgs" id="msgs"></div>
+  <form class="composer" id="composer">
+    <textarea id="draft" placeholder="粘贴一条消息，或直接写要做的事。例如：周五下午4点去教务处交材料，半小时"></textarea>
+    <div class="row"><span class="hint">Agent 会识别时间、地点和时长，再对照现有日程给出方案</span>
+      <button class="btn primary" type="submit">交给 Agent</button></div>
+  </form>
+</section>
+
+<div id="popHost"></div>
+
+<script>
+/* Storage boundary: business state only; credentials remain in agentCfg2. */
+(function(global){
+  'use strict';
+  let KEY='dailyAssignState1';
+  function scope(id){KEY=id?'dailyAssignState1:'+id:'dailyAssignState1'}
+  function snapshot(state){const data={version:1};for(const key of fields)data[key]=state[key];return JSON.parse(JSON.stringify(data))}
+  const fields=['events','msgs','pool','log','uid','mode','auto'];
+  function validate(data){
+    if(!data||data.version!==1)throw new Error('不支持的日程存档版本');
+    for(const key of ['events','msgs','pool','log'])if(!Array.isArray(data[key]))throw new Error('存档缺少 '+key);
+    if(!Number.isSafeInteger(data.uid)||data.uid<1)throw new Error('存档编号无效');
+    const ids=[];
+    for(const group of ['events','msgs','pool']){
+      for(const item of data[group]){
+        if(!item||typeof item!=='object'||!Number.isSafeInteger(item.id)||item.id<1)throw new Error('存档记录编号无效');
+        ids.push(item.id);
+        if(group==='events'&&(typeof item.title!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(item.date)||!Number.isFinite(item.start)||!Number.isFinite(item.end)||item.start<0||item.end>1440||item.end<item.start||!['course','personal','agent','deadline'].includes(item.kind)))throw new Error('日程记录格式无效');
+        if(group!=='events'&&(typeof item.text!=='string'||typeof item.status!=='string'))throw new Error('消息记录格式无效');
+      }
+    }
+    data.uid=ids.reduce((max,id)=>Math.max(max,id+1),data.uid);
+    return data;
+  }
+  function save(state){
+    const data={version:1};
+    for(const key of fields)data[key]=state[key];
+    localStorage.setItem(KEY,JSON.stringify(validate(data)));
+  }
+  function load(){
+    const raw=localStorage.getItem(KEY);if(!raw)return null;
+    const data=validate(JSON.parse(raw));
+    const state={};for(const key of fields)state[key]=data[key];
+    state.mode=state.mode==='cloud'?'cloud':'local';state.auto=!!state.auto;
+    for(const message of state.msgs){
+      const now=new Date(),today=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
+      if(message.status==='thinking'||(message.status==='proposed'&&message.plan?.basis_day!==today)){message.status='new';message.plan=null}
+    }
+    return state;
+  }
+  function wechatMessage(record,id){
+    if(!record||!Number.isSafeInteger(record.id)||typeof record.chat!=='string'||typeof record.text!=='string'||typeof record.observed_at!=='string')throw new Error('微信记录格式无效');
+    return {id,sourceId:'wechat:'+record.id+':'+record.observed_at,app:'微信',from:record.chat,text:record.text,
+      time:'观察于 '+record.observed_at,status:'new',plan:null,observed_at:record.observed_at,
+      source_time:record.source_time??null,capture_kind:record.capture_kind};
+  }
+  global.DailyAssignStore=Object.freeze({save,load,wechatMessage,validate,snapshot,scope});
+})(window);
+
+</script>
+<script>
+/* Rule parsing and scheduling. No DOM or storage access. */
+(function(global){
+'use strict';
+global.DailyAssignEngine=Object.freeze({create(context){
+  const {state:S,mondayOf,addDays,ymd,fromYmd,ft,fd,durTxt}=context;
+  const nowMin=()=>{const now=new Date();return now.getHours()*60+now.getMinutes()};
+/* ================= 消息理解（规则模拟） ================= */
+const CN={零:0,一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9,十:10};
+function cnNum(s){
+  if(/\d/.test(s))return parseFloat(s);
+  if(s==='十')return 10;
+  if(s.length===2&&s[0]==='十')return 10+CN[s[1]];
+  if(s.length===2&&s[1]==='十')return CN[s[0]]*10;
+  if(s.length===3)return CN[s[0]]*10+CN[s[2]];
+  return CN[s];
+}
+function parseDate(t,today){
+  let m;
+  if(m=t.match(/(\d{1,2})月(\d{1,2})[日号]/)){
+    let d=new Date(today.getFullYear(),m[1]-1,+m[2]);
+    if(d<addDays(today,-30))d=new Date(today.getFullYear()+1,m[1]-1,+m[2]);
+    return d;
+  }
+  if(/大后天/.test(t))return addDays(today,3);
+  if(/后天/.test(t))return addDays(today,2);
+  if(/明天|明晚|明早/.test(t))return addDays(today,1);
+  if(/今天|今晚/.test(t))return today;
+  if(m=t.match(/(下下|下|本|这)?个?(?:周|星期|礼拜)([一二三四五六日天])/)){
+    let i='一二三四五六日天'.indexOf(m[2]); if(i===7)i=6;
+    let d=addDays(mondayOf(today),i+(m[1]==='下'?7:m[1]==='下下'?14:0));
+    if(!m[1]&&d<today)d=addDays(d,7);
+    return d;
+  }
+  if(/周末/.test(t)){let d=addDays(mondayOf(today),5);return d<today?addDays(d,7):d}
+  return null;
+}
+function parseTimes(t){
+  const re=/(凌晨|早上|早晨|上午|中午|下午|傍晚|晚上|今晚|明晚|明早)?\s*(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*(?:点|[:：])\s*(半|一刻|三刻|\d{1,2})?/g;
+  const out=[];let m,lastP='';
+  while(m=re.exec(t)){
+    let p=m[1]||'',h=cnNum(m[2]),mm=m[3]==='半'?30:m[3]==='一刻'?15:m[3]==='三刻'?45:m[3]?+m[3]:0;
+    if(isNaN(h)||h>23||mm>59)continue;
+    const linked=out.length&&/^\s*(到|至|-|—|~|～)\s*$/.test(t.slice(out[out.length-1].endIdx,m.index));
+    if(!p&&linked)p=lastP;
+    if(/下午|傍晚|晚上|今晚|明晚/.test(p)&&h<12)h+=12;
+    else if(p==='中午'&&h<11)h+=12;
+    else if(!p&&h>=1&&h<=7)h+=12;
+    lastP=p;
+    out.push({min:h*60+mm,endIdx:m.index+m[0].length,linked});
+  }
+  return out;
+}
+function parseDur(t){
+  let m;
+  if(m=t.match(/(\d+|[一二两三四五六])个半小时/))return cnNum(m[1])*60+30;
+  if(/半个?小时/.test(t))return 30;
+  if(m=t.match(/(\d+(?:\.\d+)?|[一二两三四五六])\s*个?小时/))return Math.round(cnNum(m[1])*60);
+  if(m=t.match(/(\d+)\s*分钟/))return +m[1];
+  return null;
+}
+function guessTitle(t){
+  const book=t.match(/《(.+?)》/);let m;
+  if(/计算思维小组讨论/.test(t))return '计算思维小组讨论';
+  if(/项目复盘/.test(t))return '项目复盘';
+  if(/作业|提交|上交/.test(t)&&book)return `《${book[1]}》作业`;
+  if(m=t.match(/年级大会|班会|例会|组会/))return m[0];
+  if(m=t.match(/(?:举办|举行|有个?|听)([一-龥]{2,10}?讲座)/))return m[1];
+  const R=[[/讲座/,'讲座'],[/讨论|碰一下|过一遍/,'小组讨论'],[/火锅/,'吃火锅'],[/吃个?饭|聚餐|约饭/,'约饭'],
+    [/快递|包裹|取件/,'取快递'],[/实验报告/,'写实验报告'],[/报告/,'写报告'],[/面试/,'面试'],[/考试|测验/,'考试'],
+    [/开会|会议/,'会议'],[/羽毛球|篮球|打球/,'打球'],[/电影/,'看电影']];
+  for(const[r,n]of R)if(r.test(t))return n;
+  const s=t.replace(/(下下|下|本|这)?个?(周|星期|礼拜)[一二三四五六日天]|大?后天|[今明]天|[今明]晚|\d{1,2}月\d{1,2}[日号]|(上午|下午|晚上|中午|早上)?\d{1,2}(点半?|[:：]\d{2})|大概|大约|[\d一二两三半]+个?半?小时|\d+\s*分钟/g,'')
+    .replace(/[，。,.！!？?\s]/g,'');
+  return s.slice(0,10)||'未命名事项';
+}
+function guessLoc(t){
+  let m=t.match(/在([^，。,；;！!？?\s]{2,14}?)(?=开|碰|集合|见|举办|举行|提交|吃|上课|[，。,]|$)/);
+  if(!m)m=t.match(/到([^，。,]{2,10}驿站)/);
+  if(m&&!/[点前]/.test(m[1]))return m[1];
+  return '';
+}
+function parseMsg(t,today){
+  const times=parseTimes(t);
+  const p={date:parseDate(t,today),time:times.length?times[0].min:null,end:null,dur:parseDur(t),
+    title:guessTitle(t),loc:guessLoc(t),pref:null,deadline:false};
+  if(times[1]&&times[1].linked&&times[1].min>times[0].min)p.end=times[1].min;
+  p.deadline=p.time!=null&&/截止|之前|点半?前|前(?:提交|交|取走|完成|上传)|ddl|deadline/i.test(t);
+  if(p.time==null){
+    if(/上午|早上/.test(t))p.pref=[9*60,12*60];
+    else if(/下午/.test(t))p.pref=[13*60+30,18*60];
+    else if(/晚上|今晚|明晚/.test(t))p.pref=[19*60,22*60];
+  }
+  return p;
+}
+
+/* ================= 排程 ================= */
+const busy=(date,s,e)=>S.events.filter(v=>v.date===date&&v.kind!=='deadline'&&v.start<e&&v.end>s);
+function findSlot(dur,from,fromMin,until,untilMin,pref){
+  const days=Math.round((until-from)/864e5);
+  for(let i=0;i<=days&&i<=14;i++){
+    const d=addDays(from,i),key=ymd(d);
+    let s=Math.max(pref?pref[0]:9*60,i===0?Math.ceil(fromMin/30)*30:0);
+    const lim=Math.min(pref?pref[1]:21*60+30,i===days?untilMin:1e9);
+    for(;s+dur<=lim;s+=30){
+      const e=s+dur;
+      if((s<13*60&&e>12*60)||(s<19*60&&e>18*60))continue;   // 避开午饭和晚饭
+      if(!busy(key,s,e).length)return{date:key,start:s,end:e};
+    }
+  }
+  return null;
+}
+const slotTxt=x=>`${fd(fromYmd(x.date))} ${ft(x.start)}–${ft(x.end)}`;
+const makePlan=text=>planFrom(parseMsg(text,S.today));
+function planFrom(p){
+  const today=S.today,nm=nowMin();
+  const plan={p,items:[],notes:[],conflicts:[],alt:null,reply:'',chips:[],via:'本地规则',err:''};
+  if(p.skip){plan.notes.push('这条消息看起来不需要安排日程'+(p.reason?'：'+p.reason:''));return plan}
+  if(p.date)plan.chips.push(['日期',fd(p.date)]);
+  if(p.time!=null)plan.chips.push([p.deadline?'截止':'时间',ft(p.time)+(p.end?'–'+ft(p.end):'')]);
+  if(p.dur)plan.chips.push(['时长',durTxt(p.dur)]);
+  if(p.loc)plan.chips.push(['地点',p.loc]);
+  plan.chips.push(['类型',p.deadline?'截止任务':p.time!=null?'固定时间':'可灵活安排']);
+
+  if(p.date&&p.date<today||p.time!=null&&p.date&&ymd(p.date)===ymd(today)&&p.time<=nm){
+    plan.notes.push('这个时间已过，请核对日期与时间后重新计算');return plan;
+  }
+  if(p.time!=null&&!p.date){plan.notes.push('消息里没有明确日期，请补充日期再安排');return plan}
+  if(p.deadline){
+    const date=p.date||today,key=ymd(date);
+    const pickup=/快递/.test(p.title),dur=p.dur||(pickup?30:120);
+    const work=pickup?p.title:(/作业/.test(p.title)&&!/^[写做交]|提交/.test(p.title)?'写'+p.title:p.title);
+    plan.items.push({kind:'deadline',title:p.title+' 截止',date:key,start:p.time,end:p.time,loc:p.loc});
+    const slot=findSlot(dur,today,nm,date,p.time,null);
+    if(slot){
+      plan.items.unshift({kind:'agent',title:work,...slot,loc:p.loc,main:true});
+      plan.notes.push(`截止前最早的空档是 ${slotTxt(slot)}，预留 ${durTxt(dur)}${p.dur?'':'（消息没写用时，按默认估计）'}`);
+    }else plan.notes.push('截止前没有找到足够长的空档，只添加截止提醒');
+    plan.notes.push(`在 ${fd(date)} ${ft(p.time)} 标出截止线`);
+  }else if(p.date&&p.time!=null){
+    const key=ymd(p.date),dur=p.end?p.end-p.time:(p.dur||(/吃|饭/.test(p.title)?90:60)),end=p.time+dur;
+    if(end>=1440){plan.notes.push('暂不支持跨天活动，请调整时长或拆成两次安排');return plan}
+    plan.items.push({kind:'agent',title:p.title,date:key,start:p.time,end,loc:p.loc,main:true});
+    if(!p.dur&&!p.end)plan.notes.push(`消息没写时长，先按 ${durTxt(dur)} 安排`);
+    plan.conflicts=busy(key,p.time,end);
+    if(plan.conflicts.length){
+      const c=plan.conflicts[0],last=Math.max(...plan.conflicts.map(v=>v.end));
+      plan.alt=findSlot(dur,p.date,Math.max(last,key===ymd(today)?nm:0),addDays(p.date,2),1e9,null);
+      plan.reply=`收到。不过我${fd(p.date)} ${ft(c.start)}–${ft(c.end)} 有「${c.title}」，`+
+        (plan.alt?`能改到 ${slotTxt(plan.alt)} 吗？`:'这个时间可能参加不了。');
+    }else plan.notes.push('这个时间段目前空闲，可以直接排入');
+  }else{
+    const dur=p.dur||60,from=p.date||today,until=p.date||addDays(today,7);
+    const slot=findSlot(dur,from,ymd(from)===ymd(today)?nm:0,until,1e9,p.pref);
+    if(slot){
+      plan.items.push({kind:'agent',title:p.title,...slot,loc:p.loc,main:true});
+      plan.notes.push(`消息没有指定具体时间，选了最近的空档 ${slotTxt(slot)}`);
+      if(!p.dur)plan.notes.push('没写用时，先按 1 小时安排');
+    }else plan.notes.push('未来一周内没有找到合适的空档');
+  }
+  return plan;
+}
+
+
+return Object.freeze({parseMsg,planFrom,makePlan,guessTitle,slotTxt});
+}});
+})(window);
+</script>
+<script>
+/* OpenAI-compatible transport and extraction adapter. */
+(function(global){
+'use strict';
+global.DailyAssignModel=Object.freeze({create(context){
+const {state:S,persist,ymd,WD,wdIdx,ft,fromYmd,guessTitle}=context;
+/* ================= 云端模型（OpenAI 兼容接口） ================= */
+const RELAY=location.protocol==='file:'?'http://localhost:8787':location.origin;
+/* 先让浏览器直连；被跨域限制拦住时，自动改走本机的 server.py 转发 */
+async function api(path,init){
+  const c=S.cfg,base=c.base.replace(/\/+$/,'');
+  const direct=()=>fetch(base+path,init);
+  const relay=()=>fetch(RELAY+'/proxy'+path,{...init,headers:{...(init.headers||{}),'X-Upstream':base}});
+  const order=c.relay?[[relay,true],[direct,false]]:[[direct,false],[relay,true]];
+  for(const[fn,isRelay]of order){
+    try{
+      const r=await fn();
+      if(c.relay!==isRelay){c.relay=isRelay;persist()}
+      return r;
+    }catch(e){if(e.name==='AbortError')throw new Error('请求超时（60 秒）。检查地址是否正确、是否连着能访问这个接口的网络')}
+  }
+  throw new Error('连不上这个接口：浏览器直连失败，本机转发服务也没有运行。请双击文件夹里的"启动转发服务.bat"（或运行 python server.py）后再试');
+}
+async function fail(r){
+  let d='';try{const j=await r.json();d=(j.error&&(j.error.message||j.error))||j.message||j.detail||''}catch(_){}
+  if(typeof d!=='string')d=JSON.stringify(d);
+  return new Error(r.status===401?'API Key 无效（401）':r.status===402?'账户余额不足（402）'
+    :r.status===404?'地址不对（404）。自己部署的服务通常要把接口地址写到 /v1 这一层'+(d?'：'+d:'')
+    :`接口返回 ${r.status}${d?'：'+d:''}`);
+}
+async function chat(messages,maxTokens){
+  const c=S.cfg,ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),60000);
+  let r;
+  try{
+    r=await api('/chat/completions',{method:'POST',signal:ctl.signal,
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+c.key},
+      body:JSON.stringify({model:c.model,messages,temperature:0,stream:false,max_tokens:maxTokens})});
+  }finally{clearTimeout(timer)}
+  if(!r.ok)throw await fail(r);
+  const j=await r.json(),t=j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content;
+  if(!t)throw new Error('接口没有返回内容');
+  return t;
+}
+function llmPrompt(){
+  const n=S.now;
+  return `你是日程助手里负责理解消息的模块。今天是 ${ymd(S.today)}，星期${WD[wdIdx(S.today)]}，现在 ${ft(n.getHours()*60+n.getMinutes())}。一周从星期一开始。
+用户会给你一条收到的消息或一句待办。请提取日程信息，只输出一个 JSON 对象，不要输出任何其他文字，不要用代码块。字段：
+- schedulable: 布尔。消息里有需要安排到日程的事项为 true，纯闲聊或广告为 false
+- reason: schedulable 为 false 时用一句话说明原因，否则为 ""
+- title: 事项名称，动宾短语，不超过 12 个字，例如 "小组讨论"、"写线性代数作业"、"取快递"
+- type: "fixed"（有明确开始时间）、"deadline"（某个时间之前要完成）、"flexible"（没有具体时间）
+- date: "YYYY-MM-DD"，把"明天""周五""下周三"等换算成具体日期；没有提到则为 null
+- start: "HH:MM" 24 小时制。fixed 填开始时间，deadline 填截止时间；没有则为 null
+- end: "HH:MM"，只有消息明确给出结束时间才填，否则为 null
+- duration_min: 整数，消息明确提到时长才填，否则为 null
+- location: 地点，没有则为 ""
+- prefer: "morning"、"afternoon"、"evening" 或 null，仅在没有具体时间但提到时段时填写`;
+}
+function fromLLM(raw,text){
+  const a=raw.indexOf('{'),b=raw.lastIndexOf('}');
+  if(a<0||b<=a)throw new Error('模型没有按 JSON 格式回答');
+  let j;try{j=JSON.parse(raw.slice(a,b+1))}catch(_){throw new Error('模型返回的 JSON 无法解析')}
+  if(j.schedulable===false)return{skip:true,reason:String(j.reason||'')};
+  const hm=s=>{const m=/^(\d{1,2}):(\d{2})$/.exec(String(s||''));return m&&+m[1]<24&&+m[2]<60?+m[1]*60+ +m[2]:null};
+  const date=/^\d{4}-\d{2}-\d{2}$/.test(String(j.date||''))?fromYmd(j.date):null;
+  let time=hm(j.start);const end=hm(j.end),dur=Math.round(+j.duration_min);
+  const deadline=j.type==='deadline'&&(time!=null||date!=null);
+  if(deadline&&time==null)time=22*60;
+  if(j.type==='flexible')time=null;
+  const pref={morning:[9*60,12*60],afternoon:[13*60+30,18*60],evening:[19*60,22*60]}[j.prefer]||null;
+  return{date,time,end:!deadline&&time!=null&&end!=null&&end>time?end:null,dur:dur>0&&dur<=720?dur:null,
+    title:String(j.title||'').trim().slice(0,20)||guessTitle(text),loc:String(j.location||'').trim().slice(0,20),pref:time==null?pref:null,deadline};
+}
+async function llmParse(text){
+  return fromLLM(await chat([{role:'system',content:llmPrompt()},{role:'user',content:text}],400),text);
+}
+const cloudReady=()=>S.mode==='cloud'&&!!S.cfg.key&&!!S.cfg.model;
+
+
+return Object.freeze({api,fail,chat,llmParse,cloudReady});
+}});
+})(window);
+</script>
+<script>
+/* Account snapshot synchronization. Conflicts always require an explicit choice. */
+(function(global){
+'use strict';
+global.DailyAssignSync={create({snapshot,apply,scope,empty}){
+  let user=null,revision=0,baseline='',busy=false,conflict=false,paused=false;
+  const $=id=>document.getElementById(id);
+  const say=text=>$('syncStatus').textContent=text;
+  async function request(path,body){
+    const response=await fetch('/api/'+path,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});
+    const result=await response.json();if(!response.ok){const error=new Error(result.error?.message||'请求失败');error.status=response.status;throw error}return result;
+  }
+  const serialized=()=>JSON.stringify(snapshot());
+  function remember(){if(user)localStorage.setItem('dailySync:'+user.id,JSON.stringify({revision,baseline}))}
+  function show(){
+    $('accountName').textContent=user?'账号：'+user.name:'未登录 · 本机访客数据';
+    $('accountForm').hidden=!!user;$('logoutAccount').hidden=!user;
+    $('syncNow').hidden=!user;$('syncChoices').hidden=!conflict;
+  }
+  async function enter(account){
+    paused=true;
+    const remote=await request('state');
+    if(remote.account!==account.id)throw new Error('请刷新账号');
+    user=account;scope(user.id);revision=remote.revision;
+    // Account data never silently inherits the previous visitor/account workspace.
+    const local=DailyAssignStore.load();
+    let memo=null;try{memo=JSON.parse(localStorage.getItem('dailySync:'+user.id)||'null')}catch(_){}
+    if(local&&memo&&JSON.stringify(DailyAssignStore.snapshot(local))!==memo.baseline){
+      apply(local);baseline=memo.baseline;revision=memo.revision;conflict=remote.revision!==revision;
+    }else{apply(remote.state||empty());baseline=serialized();conflict=false;remember()}
+    paused=false;show();say(conflict?'本机有未同步修改，服务端也已更新。请备份后选择版本。':'已登录，等待同步');
+  }
+  async function tick(){
+    if(!user||busy||paused||conflict)return;
+    busy=true;
+    try{
+      const remote=await request('state');if(remote.account!==user.id){paused=true;say('账号已切换，请刷新页面');return}const local=serialized();
+      if(remote.revision!==revision){
+        if(local!==baseline){conflict=true;show();say('发现其他设备修改。请先备份，再选择一个版本。');return}
+        apply(remote.state||empty());revision=remote.revision;baseline=serialized();remember();say('已接收其他设备更新');
+      }else if(local!==baseline){
+        const result=await request('state',{account:user.id,revision,state:JSON.parse(local)});revision=result.revision;baseline=local;remember();say('已同步 · '+new Date().toLocaleTimeString());
+      }else say('已同步 · '+new Date().toLocaleTimeString());
+    }catch(error){
+      if(error.status===409){conflict=true;show()}
+      if(error.status===401){paused=true;say('登录已过期，请退出后重新登录；本机修改已保留');return}
+      say('同步暂停重试：'+error.message);
+    }finally{busy=false}
+  }
+  $('accountForm').addEventListener('submit',async event=>{
+    event.preventDefault();if(busy)return;busy=true;
+    try{const name=$('loginName').value.trim(),password=$('loginPassword').value;
+      const route=event.submitter?.value==='register'?'register':'login';
+      const result=await request(route,{name,password});$('loginPassword').value='';await enter(result.user);
+    }catch(error){say(error.message)}finally{busy=false}
+  });
+  $('logoutAccount').onclick=async()=>{
+    if(busy)return;
+    if(!confirm('退出前请确认同步成功；未同步内容仍保存在此浏览器的账号存档中。继续退出？'))return;
+    busy=true;try{await request('logout',{});user=null;paused=false;conflict=false;scope(null);apply(DailyAssignStore.load()||empty());baseline='';show();say('已退出，回到访客空间')}catch(error){say(error.message)}finally{busy=false}
+  };
+  $('syncNow').onclick=tick;
+  $('useRemote').onclick=async()=>{
+    if(busy||!confirm('用服务端版本替换当前设备数据？请先导出本机备份。'))return;
+    busy=true;try{const remote=await request('state');if(remote.account!==user.id)throw new Error('请刷新账号');apply(remote.state||empty());revision=remote.revision;baseline=serialized();conflict=false;remember();show();say('已采用服务端版本')}catch(error){say(error.message)}finally{busy=false}
+  };
+  $('useLocal').onclick=async()=>{
+    if(busy||!confirm('用本机版本替换服务端数据？其他设备的修改可能被覆盖，请先备份。'))return;
+    busy=true;try{const remote=await request('state');if(remote.account!==user.id){paused=true;say('账号已切换，请刷新页面');return}const local=serialized();const result=await request('state',{account:user.id,revision:remote.revision,state:JSON.parse(local)});revision=result.revision;baseline=local;conflict=false;remember();show();say('已采用本机版本')}catch(error){say(error.message)}finally{busy=false}
+  };
+  (async()=>{busy=true;try{const result=await request('me');await enter(result.user)}catch(error){say(error.status===401?'登录后开启账号同步':'账号服务不可用：'+error.message)}finally{busy=false;show()}})();
+  setInterval(tick,3000);
+  return {isBusy:()=>busy||paused,account:()=>user?.name,
+    async flush(){
+      for(let n=0;busy&&n<30;n++)await new Promise(r=>setTimeout(r,100));
+      if(!user||busy||paused||conflict)throw new Error('请先登录并处理账号同步提示');
+      await tick();
+      if(paused||conflict||serialized()!==baseline||$('syncStatus').textContent.includes('暂停'))throw new Error('请先检查账号同步状态');
+    }};
+}};
+})(window);
+
+</script>
+<script>
+/* Demo workspace tools: event CRUD, backups and calendar export. */
+(function(global){
+'use strict';
+global.DailyAssignTools={create({state:S,render,save,ymd}){
+const $=id=>document.getElementById(id);
+function download(name,text,type){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+$('backupExport').onclick=()=>download('daily-assign-backup.json',JSON.stringify(DailyAssignStore.snapshot(S),null,2),'application/json');
+$('backupImport').onchange=async event=>{try{const file=event.target.files[0];if(!file)return;if(file.size>8*1024*1024)throw new Error('备份超过 8 MB');const data=DailyAssignStore.validate(JSON.parse(await file.text()));if(!confirm('导入会替换当前工作区。建议先导出备份，是否继续？'))return;Object.assign(S,data,{pop:null,flash:null});render()}catch(error){alert('导入失败：'+error.message)}finally{event.target.value=''}};
+$('clearDemo').onclick=()=>{if(!confirm('清空当前工作区全部日程和消息？如已登录，此操作会同步。请先备份。'))return;Object.assign(S,{events:[],msgs:[],pool:[],log:[],uid:1,pop:null,flash:null});render()};
+$('eventDate').value=ymd(new Date());
+$('eventForm').onsubmit=event=>{event.preventDefault();const id=+$('eventId').value;const title=$('eventTitle').value.trim();const date=$('eventDate').value;const minutes=value=>{const [h,m]=value.split(':').map(Number);return h*60+m};const start=minutes($('eventStart').value),end=minutes($('eventEnd').value);if(!title||!date||!Number.isFinite(start)||!Number.isFinite(end)||end<=start){alert('请填写标题、日期及有效的起止时间');return}if(S.events.some(x=>x.id!==id&&x.date===date&&x.kind!=='deadline'&&x.start<end&&x.end>start)&&!confirm('与已有日程冲突，仍然保存？'))return;const existing=S.events.find(x=>x.id===id);const record={id:existing?existing.id:S.uid++,title,date,start,end,loc:$('eventLocation').value.trim(),kind:$('eventKind').value,src:'手动编辑'};if(existing){
+    Object.assign(existing,record);
+    for(const m of S.msgs)if(m.result?.id===id)m.result=existing;
+  }else S.events.push(record);
+  S.monday=new Date(date+'T00:00:00');S.monday.setDate(S.monday.getDate()-(S.monday.getDay()+6)%7);S.flash=record.id;$('eventId').value='';$('eventTitle').value='';render()};
+$('editEvent').onclick=()=>{const id=S.pop?.id;const record=S.events.find(x=>x.id===id);if(!record){alert('请先在周历选择一项日程');return}const time=value=>String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');$('eventId').value=id;$('eventTitle').value=record.title;$('eventDate').value=record.date;$('eventStart').value=time(record.start);$('eventEnd').value=time(record.end>record.start?record.end:record.start+30);$('eventLocation').value=record.loc||'';$('eventKind').value=record.kind==='course'?'course':'personal';$('eventForm').scrollIntoView({behavior:'smooth'});$('eventTitle').focus()};
+$('calendarExport').onclick=()=>{const escape=value=>String(value||'').replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,');const stamp=(date,value)=>date.replace(/-/g,'')+'T'+String(Math.floor(value/60)).padStart(2,'0')+String(value%60).padStart(2,'0')+'00';const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//DailyAssign//Demo//ZH','CALSCALE:GREGORIAN'];for(const item of S.events){lines.push('BEGIN:VEVENT','UID:'+item.id+'-'+item.date+'@dailyassign.demo','DTSTAMP:'+new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z'),'DTSTART:'+stamp(item.date,item.start),'DTEND:'+stamp(item.date,item.end>item.start?item.end:item.start+1),'SUMMARY:'+escape(item.title),'LOCATION:'+escape(item.loc),'END:VEVENT')}lines.push('END:VCALENDAR');download('daily-assign.ics',lines.join('\r\n')+'\r\n','text/calendar')};
+}};
+})(window);
+
+</script>
+<script>
+/* Personal review and group scheduling share the current calendar. */
+function DailyGroup({S,demo,syncClient,render,renderCal,settle,planFrom,ymd,ft,fd,fromYmd,addDays,mondayOf,esc,top,addLog}){
+
+const $=id=>document.getElementById(id), modal=$('group'), panel=$('groupContent');
+const who=()=>demo?'我':syncClient.account();
+const tomorrow=()=>ymd(addDays(new Date(),1));
+const minutes=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
+const available=(p,x)=>!S.events.some(e=>e.date===p.date&&e.kind!=='deadline'&&e.start<x+p.duration&&e.end>x)
+  && new Date(p.date+'T'+ft(x))>new Date();
+const range=(p,x)=>ft(x)+'–'+ft(x+p.duration);
+const view=v=>{
+  document.body.dataset.view=v;
+  if(v==='calendar'&&innerWidth<=900&&$('calScroll').scrollTop===0)$('calScroll').scrollTop=top(demo?735:465);
+};
+const error=e=>$('groupError').textContent=e.message||String(e);
+let polls=[], active=null, linked=null, loading=false, lastUser, seq=0;
+function show(content){
+  panel.innerHTML='<button class="exit" aria-label="关闭">×</button>'+content;
+  $('groupError').textContent='';
+  if(!modal.open)modal.showModal();
+  panel.querySelector('.exit').onclick=()=>modal.close();
+}
+function reveal(v){
+  view('calendar');S.monday=mondayOf(fromYmd(v.date));S.flash=v.id;
+  requestAnimationFrame(()=>{
+    const el=$('grid').querySelector('[data-id="'+v.id+'"]');
+    $('calScroll').scrollTop=Math.max(0,top(v.start)-150);
+    if(el)el.scrollIntoView({block:'nearest',inline:'center'});
+  });
+}
+function account(){
+  modal.close();view('settings');
+  $('accountName').scrollIntoView({block:'center'});
+  if(!who())$('loginName').focus();
+}
+function revise(msg){
+  active=null;
+  const plan=msg.plan,p=plan.p||{},main=plan.items.find(x=>x.main),dt=p.date?(typeof p.date==='string'?ymd(new Date(p.date)):ymd(p.date)):null;
+  show(`<small>原文核对 · ${esc(msg.from)}</small><h2>调整这条安排</h2><blockquote>${esc(msg.text)}</blockquote>
+  <form id="review" class="fields">
+   <label>事项<input name="title" maxlength="80" required value="${esc(main?.title||p.title||'')}"></label>
+   <label>地点<input name="loc" maxlength="100" value="${esc(p.loc||'')}"></label>
+   <label>日期<input name="day" type="date" required min="${ymd(new Date())}" value="${dt||main?.date||''}"></label>
+   <label>类型<select name="kind"><option value="fixed">固定活动</option><option value="deadline" ${p.deadline?'selected':''}>截止任务</option></select></label>
+   <label>开始或截止时间<input name="time" type="time" required value="${ft(p.time??main?.start??900)}"></label>
+   <label>预计用时（分钟）<input name="duration" type="number" min="5" max="720" value="${main?main.end-main.start:p.dur||60}" required></label>
+   <button class="btn primary">重新检查空档</button></form>`);
+  $('review').onsubmit=e=>{
+    e.preventDefault();
+    if(!S.msgs.includes(msg))return error('工作区已更新，请返回重新打开');
+    const f=Object.fromEntries(new FormData(e.target));
+    if(!f.title.trim())return error('请填写事项名称');
+    S.today=addDays(new Date(),0);
+    const plan=planFrom({title:f.title.trim(),loc:f.loc.trim(),date:fromYmd(f.day),time:minutes(f.time),dur:+f.duration,deadline:f.kind==='deadline'});
+    plan.via='手动核对';msg.forceReview=true;
+    settle(msg,plan);render();modal.close();
+  };
+}
+async function api(data){
+  const actor=who();
+  const r=await fetch('/api/polls',data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,actor})}:{cache:'no-store'});
+  const payload=await r.json();
+  if(!r.ok)throw new Error(payload.error?.message||'读取邀请失败');
+  if(actor!==who()||(!data&&actor!==payload.actor))throw new Error('账号已切换');
+  return payload;
+}
+function badge(){
+  const n=polls.filter(p=>p.status==='open').length;
+  $('badge').textContent=n?' '+n:'';
+}
+function start(msg){
+  const prev=msg?.plan?.items.find(x=>x.main);
+  if(!who()){
+    show(`<small>小组约时间</small><h2>用账号邀请组员</h2><p>登录后，成员可以分别选择可分享的时段，并确认最终时间。访客日程与账号相互独立。</p><div class="foot"><button class="btn primary" id="sign">登录或注册</button><a href="?demo=1">先体验三人演示</a></div>`);
+    $('sign').onclick=account;return;
+  }
+  active=null;linked=msg;
+  const dur=prev?prev.end-prev.start:60;
+  const day=prev?.date||tomorrow();
+  const start=prev?Math.max(480,Math.min(1080,Math.floor(prev.start/60)*60-60)):840;
+  show(`<small>${demo?'课堂演示 · 两位模拟组员':'小组约时间 · '+esc(who())}</small><h2>发起一次邀约</h2>
+    <p>成员各自勾选愿意分享的空档。其他人看不到你的课程、消息和私人安排。</p>
+    <form id="invite" class="fields">
+      <label>讨论主题<input name="title" maxlength="80" required value="${esc(prev?.title||'项目复盘')}"></label>
+      <label>地点<input name="loc" maxlength="100" value="${esc(prev?.loc||'')}" placeholder="例如 图书馆二层"></label>
+      <label>日期<input name="date" type="date" min="${ymd(new Date())}" required value="${day}"></label>
+      <label>时长<select name="duration">${[30,60,90,120].map(x=>`<option value="${x}" ${x===dur||x===60&&![30,60,90,120].includes(dur)?'selected':''}>${x} 分钟</option>`).join('')}</select></label>
+      <label>最早开始<input name="start" type="time" required min="08:00" max="21:30" value="${ft(start)}"></label>
+      <label>最晚结束<input name="end" type="time" required min="08:30" max="22:00" value="${ft(start+240)}"></label>
+      <label class="wide">${demo?'模拟组员':'已注册的成员账号，用逗号分隔'}<input name="people" required ${demo?'readonly value="林同学，周同学"':'placeholder="例如 xiaolin, xiaozhou"'}></label>
+      <button class="btn primary">${demo?'开始模拟邀约':'创建组内邀请'}</button>
+    </form>`);
+  $('invite').onsubmit=e=>run(async()=>{
+    const f=Object.fromEntries(new FormData(e.target));
+    const body={action:'create',title:f.title.trim(),date:f.date,loc:f.loc.trim(),start:minutes(f.start),end:minutes(f.end),
+      duration:+f.duration,people:f.people.split(/[,，]/).map(x=>x.trim()).filter(Boolean)};
+    if(!body.title||body.start+body.duration>body.end||new Date(body.date+'T'+f.start)<=new Date())throw new Error('请填写主题，并选择未来足够长的时段');
+    if(linked&&!S.msgs.includes(linked))throw new Error('工作区已更新，请重新打开');
+    let p;
+    if(demo){
+      const slots=[];
+      for(let x=body.start;x+body.duration<=body.end;x+=30)slots.push(x);
+      const anchor=slots[Math.min(4,slots.length-1)];
+      p={...body,id:'sample'+(++seq),slots,chosen:null,status:'open',host:who(),votes:[],
+        people:[{name:'我',shared:null},{name:'林同学',shared:slots.filter(x=>x>=anchor)},
+        {name:'周同学',shared:slots.filter(x=>x<=anchor)}]};
+    }else{
+      await syncClient.flush();if(linked&&!S.msgs.includes(linked))throw new Error('工作区已更新，请重新打开');
+      p=await api(body);
+    }
+    if(linked&&S.msgs.includes(linked)){linked.status='poll';linked.pollId=p.id;render()}
+    linked=null;remember(p);
+  },e);
+}
+function run(fn,e){
+  e?.preventDefault();
+  if(loading)return;
+  generation++;loading=true;panel.inert=true;$('groupError').textContent='';
+  Promise.resolve().then(fn).catch(error).finally(()=>{loading=false;panel.inert=false});
+}
+function remember(p){
+  polls=[p,...polls.filter(x=>x.id!==p.id)];badge();details(p);
+}
+function track(id){
+  const p=polls.find(x=>x.id===id);
+  p?details(p):list();
+}
+function list(){
+  active=null;
+  show(`<small>${demo?'课堂演示 · 仅本页有效':'我的邀请'}</small><h2>小组约时间</h2><p>先找大家都方便的时间，等全员确认后再排入周历。</p>
+  <button id="createPoll" class="btn primary">＋ 发起邀约</button>
+  ${polls.map((p,i)=>`<button class="pollRow" data-at="${i}"><b>${esc(p.title)}</b> ${p.date} · ${p.people.length} 人 <span>${p.status==='done'?'已排入':p.status==='cancelled'?'已取消':p.chosen==null?'收集空档':'等待确认'} ›</span></button>`).join('')}`);
+  $('createPoll').onclick=()=>start();
+  panel.querySelectorAll('[data-at]').forEach(b=>b.onclick=()=>details(polls[+b.dataset.at]));
+}
+function details(p){
+  active=p.id;
+  const mine=p.people.find(m=>m.name===who()), ready=p.people.every(m=>m.shared!==null);
+  if(!mine)return modal.close();
+  const common=p.slots.filter(x=>p.people.every(m=>m.shared?.includes(x)));
+  let content=`<button class="linkbtn" id="allPolls">‹ 全部邀约</button><h2>${esc(p.title)}</h2>
+    <div class="subline">${fd(fromYmd(p.date))}　·　${p.duration} 分钟　·　${esc(p.loc||'地点待定')}　·　${demo?'模拟三人协作':esc(p.host)+' 发起'}</div>`;
+  if(p.notice)content+=`<blockquote>${esc(p.notice)}</blockquote>`;
+  if(p.status==='done'){
+    content+=`<section class="outcome"><small>全员已确认</small><h2>${range(p,p.chosen)}</h2>
+      ${demo?'已写入本页示例周历。另两位成员为模拟用户。':'确认时已写入 '+p.people.length+' 位成员的周历。后续个人编辑只影响自己的副本。'}</section>
+      <button class="btn primary" id="see">在周历中查看</button>`;
+  }else if(p.status==='open'){
+    content+=`<div class="matrix"><table><thead><tr><th>成员</th>${p.slots.map(x=>`<th class="${common.includes(x)?'good':''}">${ft(x)}<small>${ft(x+p.duration)}</small></th>`).join('')}</tr></thead>
+    <tbody>${p.people.map(m=>`<tr><th>${esc(m.name)}${p.votes.includes(m.name)?' ✓':''}</th>${p.slots.map(x=>`<td class="${m.shared?.includes(x)?'free':''} ${common.includes(x)?'good':''}">${m.shared===null?'待选':m.shared.includes(x)?'可约':'—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    if(p.chosen!==null){
+      content+=`<div class="outcome"><small>已确认 ${p.votes.length} / ${p.people.length}</small><h2>${range(p,p.chosen)}</h2>
+      ${demo?'<button class="btn primary" id="simulate">模拟另两位组员确认</button>':p.votes.includes(who())?'等待其他组员确认。':'<button class="btn primary" id="approve">确认这个时间</button>'}</div>`;
+    }else if(ready){
+      content+=`<div class="outcome"><b>${common.length?(who()===p.host?'选择共同空档并确认提议':'等待发起人选择共同空档'):'暂时没有共同空档'}</b>
+      <div class="times">${common.map(x=>`<button class="btn primary" data-slot="${x}" ${who()!==p.host?'disabled':''}>${range(p,x)}</button>`).join('')}</div>
+      ${common.length?'':'可以修改分享范围，或另发邀约。原有日程会保留。'}</div>`;
+    }else if(mine.shared!==null)content+='<p>已提交，等待其他成员分享空档。</p>';
+    content+=`<details ${mine.shared===null?'open':''}><summary>${mine.shared===null?'选择我愿意分享的时段':'修改我的空档（需重新确认）'}</summary>
+      <p>已排除与周历冲突的时段。只有勾选的时间会对组员显示为可约。</p>
+      <div class="times">${p.slots.map(x=>`<label><input type="checkbox" value="${x}" ${available(p,x)?((mine.shared??p.slots).includes(x)?'checked':''):'disabled'}><span>${range(p,x)}</span></label>`).join('')}</div>
+      <button class="btn primary" id="share">分享所选空档</button></details>
+      <div class="foot"><button class="linkbtn" id="cancel">${who()===p.host?'取消本次邀约':'拒绝并结束本次邀约'}</button></div>`;
+  }
+  show(content);$('allPolls').onclick=list;
+  if($('share'))$('share').onclick=()=>act(p,'share',{slots:[...panel.querySelectorAll('input:checked')].map(el=>+el.value)});
+  panel.querySelectorAll('[data-slot]').forEach(el=>el.onclick=()=>act(p,'choose',{slot:+el.dataset.slot}));
+  if($('approve'))$('approve').onclick=()=>act(p,'approve',{slot:p.chosen});
+  if($('cancel'))$('cancel').onclick=()=>{if(confirm('这会结束所有成员的本次邀约，继续吗？'))act(p,'cancel')};
+  if($('simulate'))$('simulate').onclick=()=>act(p,'simulate');
+  if($('see'))$('see').onclick=()=>run(async()=>{
+    if(!demo)await syncClient.flush();
+    const ev=S.events.find(e=>e.meetingId===p.id);
+    if(!ev)throw new Error('当前周历找不到该安排，请检查同步状态或是否已删除。');
+    modal.close();reveal(ev);render();
+  });
+}
+function act(p,action,data={}){
+  run(async()=>{
+    if(!demo){
+      await syncClient.flush();
+      const next=await api({action,id:p.id,version:p.version,proposal:p.proposal,previous:p.people.find(m=>m.name===who()).shared,collecting:p.chosen==null,...data});
+      remember(next);if(next.status==='done')await syncClient.flush();
+      return;
+    }
+    if(action==='share'){p.people[0].shared=data.slots;p.chosen=null;p.votes=[]}
+    if(action==='choose'){p.chosen=data.slot;p.votes=['我']}
+    if(action==='cancel'){p.status='cancelled';p.notice='本次邀约已取消'}
+    if(action==='simulate'){
+      if(!available(p,p.chosen)){p.people[0].shared=null;p.chosen=null;p.votes=[];details(p);throw new Error('周历已有新安排，请重新分享时间')}
+      p.status='done';p.votes=p.people.map(x=>x.name);
+      const msg=S.msgs.find(m=>m.pollId===p.id);
+      const event={id:S.uid++,title:p.title,kind:'agent',date:p.date,start:p.chosen,end:p.chosen+p.duration,loc:p.loc,src:'小组约时间 · 模拟',meetingId:p.id,messageId:msg?.id};
+      S.events.push(event);
+      if(msg?.status==='poll'){msg.status='done';msg.result=event}
+      addLog('三人确认「'+p.title+'」 '+range(p,p.chosen));render();
+    }
+    remember(p);
+  });
+}
+let fetching=false,generation=0;
+async function refresh(){
+  if(demo||loading||fetching)return;
+  const user=who();
+  if(lastUser!==user){lastUser=user;polls=[];badge();if(modal.open&&active&&!user)modal.close()}
+  if(!user)return;
+  fetching=true;
+  const gen=generation;
+  try{
+    const data=await api();
+    if(gen!==generation||loading||who()!==user)return;
+    if(JSON.stringify(data.polls)!==JSON.stringify(polls)){
+      const prev=polls.find(x=>x.id===active);
+      polls=data.polls;badge();
+      const next=polls.find(x=>x.id===active);
+      if(modal.open&&next&&prev?.version!==next.version){
+        const editing=panel.querySelector('details[open]') && next.status==='open' && next.chosen===prev?.chosen;
+        const values=editing?[...panel.querySelectorAll('.times input:checked')].map(x=>x.value):[];
+        details(next);
+        if(editing){
+          panel.querySelector('details').open=true;
+          panel.querySelectorAll('.times input').forEach(x=>x.checked=!x.disabled&&values.includes(x.value));
+        }
+      }
+      else if(modal.open&&$('createPoll'))list();
+    }
+  }catch(e){if(modal.open)error(e)}finally{fetching=false}
+}
+function open(msg){
+  if(msg||!who())start(msg);
+  else if(demo&&!polls.length)start(S.msgs.find(m=>m.status==='proposed'&&m.plan.conflicts.length));
+  else{list();refresh()}
+}
+$('groupBtn').onclick=()=>open();
+$('userBtn').onclick=account;
+$('newEvent').onclick=()=>{view('settings');$('eventId').value='';$('eventTitle').value='';$('eventLocation').value='';$('eventTitle').focus()};
+document.querySelectorAll('nav button[data-view]').forEach(b=>b.onclick=()=>view(b.dataset.view));
+$('editEvent').addEventListener('click',()=>view('settings'),true);
+$('eventForm').addEventListener('submit',()=>requestAnimationFrame(()=>{const ev=S.events.find(e=>e.id===S.flash);if(ev)reveal(ev)}));
+if(demo){
+  $('tour').hidden=false;
+  $('demoReset').onclick=()=>location.reload();
+  $('focusConflict').onclick=()=>{
+    const msg=S.msgs.find(m=>m.from==='设计思维小组');
+    if(msg?.status==='poll')return track(msg.pollId);
+    if(msg?.status==='done'){reveal(msg.result);renderCal();return}
+    view('messages');
+    const card=$('msgs').children[S.msgs.indexOf(msg)];
+    if(card)card.scrollIntoView({block:'start'});
+    $('calScroll').scrollTop=top(810);
+  };
+  if(innerWidth<=900)view('messages');
+  if(demo){
+    $('switchSpace').href=location.href;
+    $('switchSpace').textContent='重新演示';
+  }
+}else {
+  setInterval(refresh,2200);
+  new MutationObserver(()=>{
+    if(lastUser!==who()){
+      generation++;polls=[];badge();modal.close();lastUser=who();linked=null;
+      $('eventForm').reset();$('eventId').value='';$('eventDate').value=ymd(new Date());
+      $('draft').value='';$('alertBar').hidden=true;refresh();
+    }
+  }).observe($('accountName'),{childList:true});
+}
+let reminded=new Set();
+function clock(){
+  const now=new Date();
+  S.now=now;
+  if(ymd(now)!==ymd(S.today)){
+    S.today=addDays(now,0);
+    for(const m of S.msgs)if(m.status==='proposed'){m.status='new';m.plan=null}
+    render();
+  }else renderCal();
+  const next=S.events.filter(e=>e.date===ymd(now)&&e.start*60>=now.getHours()*3600+now.getMinutes()*60+now.getSeconds()&&e.start<=now.getHours()*60+now.getMinutes()+10&&!reminded.has([who(),e.id,e.date,e.start].join()));
+  if(next.length){
+    next.forEach(e=>reminded.add([who(),e.id,e.date,e.start].join()));
+    $('alertBar').textContent=next.map(e=>ft(e.start)+' '+e.title).join('  ·  ')+'　×';
+    $('alertBar').hidden=false;$('alertBar').onclick=()=>$('alertBar').hidden=true;
+    setTimeout(()=>$('alertBar').hidden=true,15000);
+  }
+}
+setInterval(clock,30000);
+return {open,revise,track,reveal};
+}
+
+</script>
+<script>
+(function(){
+'use strict';
+if(false){
+  document.body.style.display='block';
+  document.body.innerHTML='<main style="padding:48px;font:18px sans-serif"><h1>请通过启动器打开 Demo</h1><p>先双击 START.bat，服务启动后会自动打开浏览器。</p><p><a href="http://localhost:8787">服务已启动？点此进入日程 Demo</a></p></main>';
+  return;
+}
+
+/* ================= 基础工具 ================= */
+const demo=true;
+document.body.classList.toggle('demo',demo);
+const H0=0,H1=24,HH=54,WD='一二三四五六日';
+const pad=n=>String(n).padStart(2,'0');
+const addDays=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+const sod=d=>addDays(d,0);
+const ymd=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const fromYmd=s=>{const[a,b,c]=s.split('-').map(Number);return new Date(a,b-1,c)};
+const wdIdx=d=>(d.getDay()+6)%7;
+const mondayOf=d=>addDays(d,-wdIdx(d));
+const ft=m=>`${pad(Math.floor(m/60))}:${pad(m%60)}`;
+const fd=d=>`${d.getMonth()+1}月${d.getDate()}日 周${WD[wdIdx(d)]}`;
+const durTxt=m=>m%60===0?`${m/60} 小时`:m<60?`${m} 分钟`:`${Math.floor(m/60)} 小时 ${m%60} 分钟`;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const S={now:new Date(),events:[],msgs:[],pool:[],log:[],monday:null,mode:'local',auto:false,uid:1,flash:null,pop:null};
+S.today=sod(S.now); S.monday=mondayOf(S.today);
+S.profiles=[{name:'DeepSeek',base:'https://api.deepseek.com',model:'deepseek-flash',key:''}];S.active=0;
+try{
+  
+  const v2=!demo&&JSON.parse(localStorage.getItem('agentCfg2')||'null'),v1=!demo&&JSON.parse(localStorage.getItem('agentCfg')||'null');
+  if(v2&&Array.isArray(v2.profiles)&&v2.profiles.length){S.profiles=v2.profiles;S.active=Math.min(Math.max(+v2.active||0,0),v2.profiles.length-1)}
+  else if(v1)Object.assign(S.profiles[0],v1);
+}catch(_){}
+S.cfg=S.profiles[S.active];
+const persist=()=>{if(demo)return;try{localStorage.setItem('agentCfg2',JSON.stringify({profiles:S.profiles,active:S.active}))}catch(_){}};
+const nowMin=()=>S.now.getHours()*60+S.now.getMinutes();
+
+/* 本地业务快照 v1；模型配置仍单独保存。 */
+function saveState(){
+  if(demo)return;
+  try{DailyAssignStore.save(S)}
+  catch(e){console.error('日程保存失败',e);if(!S.storageWarned){S.storageWarned=true;alert('日程保存失败，刷新可能丢失数据。请检查浏览器存储空间及权限。')}}
+}
+function restoreState(){
+  const state=DailyAssignStore.load();if(!state)return false;
+  Object.assign(S,state);
+  return true;
+}
+window.addEventListener('pagehide',saveState);
+/* Shared business engine; state supplied explicitly by the client. */
+const {parseMsg,planFrom,makePlan,guessTitle,slotTxt}=DailyAssignEngine.create({state:S,mondayOf,addDays,ymd,fromYmd,ft,fd,durTxt});
+const RELAY=location.protocol==='file:'?'http://localhost:8787':location.origin;
+const {api,fail,chat,llmParse,cloudReady}=DailyAssignModel.create({state:S,persist,ymd,WD,wdIdx,ft,fromYmd,guessTitle});
+
+/* ================= 示例数据 ================= */
+function seed(){
+  if(demo){
+    const target=addDays(S.today,1);
+    S.monday=mondayOf(target);
+    const day=ymd(target);
+    const put=(date,title,start,end,kind='course',loc='')=>S.events.push({id:S.uid++,date,title,start,end,kind,loc,src:'示例日历'});
+    ['高等数学','大学英语','线性代数','程序设计','大学物理'].forEach((t,i)=>{
+      const s=i%2?600:480;put(ymd(addDays(S.monday,i)),t,s,s+95);
+    });
+    put(day,'计算思维小组讨论',900,960,'personal','图书馆二层');
+    put(ymd(addDays(S.monday,2)),'社团例会',1140,1230,'personal');
+    put(ymd(addDays(S.monday,4)),'物理实验',810,900);
+    const msg=(app,from,text)=>({id:S.uid++,app,from,text,time:'示例',status:'new',plan:null});
+    S.msgs=[msg('微信','设计思维小组','明天下午3点半在图书馆二层开项目复盘会，时长1小时。'),
+      msg('邮件','教务通知','《线性代数》作业请在后天晚上9点前提交，需要2小时。'),
+      msg('备忘','我','明天上午写实验报告，需要1小时')];
+    S.pool=[msg('短信','菜鸟驿站','包裹已到学生公寓驿站，请于明天晚上9点前取走。')];
+    return;
+  }
+  const C=[[0,'高等数学',480,575,'教三-101'],[0,'程序设计',810,905,'教二-305'],
+    [1,'大学英语',605,700,'教一-210'],[1,'物理实验',840,990,'实验楼 B204'],
+    [2,'高等数学',480,575,'教三-101'],[2,'线性代数',605,700,'教三-203'],
+    [3,'程序设计上机',810,960,'计算中心'],[4,'线性代数',480,575,'教三-203'],[4,'大学物理',605,700,'教四-102']];
+  const P=[[2,'社团例会',1140,1230,'学活 302'],[5,'羽毛球',960,1050,'体育馆']];
+  for(let w=-1;w<=3;w++){
+    const mon=addDays(S.monday,w*7);
+    for(const[d,t,s,e,l]of C)S.events.push({id:S.uid++,kind:'course',title:t,date:ymd(addDays(mon,d)),start:s,end:e,loc:l,src:'课表导入'});
+    for(const[d,t,s,e,l]of P)S.events.push({id:S.uid++,kind:'personal',title:t,date:ymd(addDays(mon,d)),start:s,end:e,loc:l,src:'手动添加'});
+  }
+  const t=S.today,md=d=>`${d.getMonth()+1}月${d.getDate()}日（周${WD[wdIdx(d)]}）`;
+  const dl=addDays(t,3),lec=addDays(t,4);
+  const c=S.events.find(v=>v.kind==='course'&&fromYmd(v.date)>=addDays(t,2));
+  let h=Math.ceil(c.start/60); if(h*60>=c.end)h=Math.floor(c.start/60);
+  const hTxt=h<12?`上午${h}点`:h===12?'中午12点':`下午${h-12}点`;
+  const M=(app,from,text,time)=>({id:S.uid++,app,from,text,time,status:'new',plan:null});
+  S.msgs=[
+    M('微信','设计思维小组','大家明天下午3点在图书馆二层讨论区碰一下，过一遍 demo，大概一个半小时','10 分钟前'),
+    M('邮件','教务通知',`《线性代数》第三次作业请于${md(dl)}晚上10点前在教学云平台提交，逾期不计分。`,'1 小时前'),
+    M('QQ','班级通知群',`通知：${md(fromYmd(c.date))}${hTxt}在教三-201开年级大会，全体同学参加，时长约1小时。`,'2 小时前'),
+    M('备忘','我','这周找个时间把物理实验报告写了，大概要2小时','今天'),
+  ];
+  S.pool=[
+    M('短信','菜鸟驿站','【菜鸟驿站】您的包裹已到学生公寓驿站，取件码 6-2-1408，请于明天晚上9点前取走。','刚刚'),
+    M('微信','室友','后天晚上7点一起去吃火锅吗？','刚刚'),
+    M('邮件','学院办公室',`${md(lec)}晚上7点在学活报告厅举办人工智能前沿讲座，时长两小时，欢迎参加。`,'刚刚'),
+    M('微信','学长','下周三中午12点半一起吃个饭，聊聊竞赛的事','刚刚'),
+  ];
+}
+
+/* ================= 操作 ================= */
+const clock=()=>{const d=new Date();return ft(d.getHours()*60+d.getMinutes())};
+const addLog=t=>{S.log.unshift({t:clock(),text:t});S.log.length=Math.min(S.log.length,7)};
+const modeName=()=>S.mode==='local'?'本地规则':'云端模型';
+function accept(msg,useAlt,auto){
+  const today=ymd(new Date());
+  if(msg.plan?.basis_day!==today){msg.status='new';msg.plan=null;alert('日期已变化，请重新让 Agent 生成方案。');return}
+  const pl=msg.plan;let main=null;
+  if(msg.status==='done'||!pl?.items?.length)return;
+  const now=new Date();
+  if(pl.items.some(it=>it.date<today || (it.date===today&&it.start<now.getHours()*60+now.getMinutes()))&&!useAlt){
+    msg.status='new';msg.plan=null;if(!auto)alert('方案已过期，请重新安排');return
+  }
+  const candidate=pl.items.find(x=>x.main);
+  if(candidate){const chosen=useAlt&&pl.alt?pl.alt:candidate;if(chosen.date<today||chosen.date===today&&chosen.start<now.getHours()*60+now.getMinutes()){msg.status='new';msg.plan=null;return}const conflicts=S.events.filter(x=>x.date===chosen.date&&x.kind!=='deadline'&&x.start<chosen.end&&x.end>chosen.start);if(conflicts.length&&(auto||!confirm('当前时间已有冲突，仍然排入？')))return}
+  for(const it of pl.items){
+    const ev={id:S.uid++,kind:it.kind,title:it.title,date:it.date,start:it.start,end:it.end,loc:it.loc,messageId:msg.id,src:`${msg.app} · ${msg.from}`,byAgent:true};
+    if(it.main&&useAlt&&pl.alt)Object.assign(ev,pl.alt);
+    S.events.push(ev); if(it.main||!main)main=ev;
+  }
+  msg.status='done';msg.result=main;S.flash=main.id;
+  S.monday=mondayOf(fromYmd(main.date));
+  addLog(`${auto?'自动':'已'}把「${main.title}」排到 ${fd(fromYmd(main.date))} ${ft(main.start)}`);
+}
+function settle(msg,plan){
+  plan.basis_day=ymd(S.today);
+  msg.plan=plan;
+  if(!plan.items.length)msg.status='proposed';
+  else if(S.auto&&!plan.conflicts.length&&!msg.observed_at&&!msg.forceReview)accept(msg,false,true);
+  else{msg.status='proposed';const m=plan.items.find(i=>i.main)||plan.items[0];S.monday=mondayOf(fromYmd(m.date));
+    if(plan.conflicts.length)addLog(`「${m.title}」和现有日程冲突，等你确认`)}
+}
+function runAgent(msg,instant){
+  if(!instant&&msg.observed_at&&!msg.source_time&&!confirm('此记录没有可靠的原始发送时间。明天、周五等日期会按今天理解，请核对后再确认排程。继续？'))return;
+  S.now=new Date();S.today=sod(S.now);
+  msg.status='thinking';
+  if(instant){settle(msg,makePlan(msg.text));return}
+  render();
+  (async()=>{
+    let p=null,via='本地规则',err='';
+    if(cloudReady()){
+      try{p=await llmParse(msg.text);via=S.cfg.model}
+      catch(e){err=e.message;addLog('云端模型调用失败，改用规则模拟')}
+    }else{
+      if(S.mode==='cloud')err=S.cfg.key?'当前配置还没有选模型':'还没有填写 API Key';
+      const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+      await new Promise(r=>setTimeout(r,reduce?0:700));
+    }
+    if(!S.msgs.includes(msg))return;
+    const plan=planFrom(p||parseMsg(msg.text,S.today));
+    plan.via=via;plan.err=err;
+    settle(msg,plan);render();
+  })();
+}
+
+/* ================= 渲染 ================= */
+const $=id=>document.getElementById(id);
+const top=m=>(Math.min(Math.max(m,H0*60),H1*60)-H0*60)/60*HH;
+function ghosts(){
+  const out=[];
+  for(const m of S.msgs)if(m.status==='proposed'&&m.plan){
+    for(const it of m.plan.items){
+      if(it.main&&m.plan.conflicts.length)continue;
+      out.push({...it,ghost:true,tag:'待确认'});
+    }
+    if(m.plan.alt){const mi=m.plan.items.find(i=>i.main);out.push({...mi,...m.plan.alt,ghost:true,tag:'建议时间'})}
+  }
+  return out;
+}
+function evHtml(v,cls){
+  if(v.kind==='deadline')
+    return `<button class="dl ${v.ghost?'ghost':''}" style="top:${top(v.start)}px" ${v.ghost?'tabindex="-1"':`data-act="ev" data-id="${v.id}"`}><i>${esc(v.title)} ${ft(v.start)}</i></button>`;
+  const h=Math.max(20,top(v.end)-top(v.start)-2);
+  return `<button class="ev ${v.kind} ${cls} ${v.ghost?'ghost':''} ${v.clash?'clash':''} ${v.id===S.flash?'flash':''}" style="top:${top(v.start)+1}px;height:${h}px" ${v.ghost?'tabindex="-1"':`data-act="ev" data-id="${v.id}"`}>`+
+    `${v.ghost?`<em>${v.tag}</em>`:''}<b>${esc(v.title)}</b>${h>34?`<span>${ft(v.start)}–${ft(v.end)}</span>`:''}</button>`;
+}
+function renderCal(){
+  const days=[...Array(7)].map((_,i)=>addDays(S.monday,i)),tk=ymd(S.today),g=ghosts();
+  const a=days[0],b=days[6];
+  $('weekTitle').textContent=`${a.getFullYear()}年${a.getMonth()+1}月${a.getDate()}日 – ${b.getMonth()+1}月${b.getDate()}日`;
+  $('calHead').innerHTML='<div></div>'+days.map(d=>`<div class="dh ${ymd(d)===tk?'today':''}">周${WD[wdIdx(d)]}<b>${d.getDate()}</b></div>`).join('');
+  let html='<div class="gutter" style="height:'+(H1-H0)*HH+'px">';
+  for(let h=H0;h<=H1;h++)html+=`<span style="top:${(h-H0)*HH}px">${pad(h)}:00</span>`;
+  html+='</div>';
+  let total=0,byAgent=0;
+  for(const d of days){
+    const key=ymd(d),evs=S.events.filter(v=>v.date===key).sort((x,y)=>x.start-y.start||x.id-y.id);
+    const blocks=evs.filter(v=>v.kind!=='deadline');
+    total+=blocks.length;byAgent+=blocks.filter(v=>v.byAgent).length;
+    html+=`<div class="col ${key===tk?'today':''}">`;
+    blocks.forEach((v,i)=>{
+      const before=blocks.slice(0,i).some(o=>o.end>v.start),any=blocks.some(o=>o!==v&&o.start<v.end&&o.end>v.start);
+      html+=evHtml(v,any?(before?'w2 l1':'w2'):'');
+    });
+    for(const v of evs.filter(v=>v.kind==='deadline'))html+=evHtml(v,'');
+    for(const v of g.filter(v=>v.date===key)){
+      if(v.kind==='deadline'||!blocks.some(b=>b.start<v.end&&v.start<b.end))html+=evHtml(v,'');
+    }
+    if(key===tk&&nowMin()>=H0*60&&nowMin()<=H1*60)html+=`<div class="nowline" style="top:${top(nowMin())}px"></div>`;
+    html+='</div>';
+  }
+  $('grid').innerHTML=html;
+  $('stats').textContent=`本周 ${total} 项安排`;
+}
+function agenda(el,d){
+  const evs=S.events.filter(v=>v.date===ymd(d)).sort((x,y)=>x.start-y.start);
+  el.innerHTML=evs.length?evs.map(v=>`<li><span class="t num">${ft(v.start)}</span><span><span class="dot ${v.kind}"></span>${esc(v.title)}</span></li>`).join('')
+    :'<li><span class="empty">没有安排</span></li>';
+}
+function renderSide(){
+  if(demo){
+    const initial=S.msgs.find(m=>m.from==='设计思维小组');
+    if(initial?.status==='done'){
+      $('tourTitle').textContent='复盘时间已确定';
+      $('tourCopy').textContent=slotTxt(initial.result)+'。接下来可以试试把作业安排在截止时间之前。';
+      $('focusConflict').textContent='查看安排';
+    }else if(initial?.status==='poll'){
+      $('tourTitle').textContent='邀约进度';
+      $('tourCopy').textContent='在小组里查看可约时间和成员确认情况。';
+      $('focusConflict').textContent='查看邀约';
+    }else{
+      $('tourTitle').textContent='和组员约一次复盘';
+      $('tourCopy').textContent='明天 15:30 有人约你开会，但你已有一场讨论。试试找出三个人都能来的时间。';
+      $('focusConflict').textContent='查看消息';
+    }
+  }
+  autoSw.checked=S.auto;
+  $('todayNum').textContent=S.today.getDate();
+  $('todayTxt').textContent=`${S.today.getMonth()+1}月 · 周${WD[wdIdx(S.today)]}`;
+  agenda($('agToday'),S.today);agenda($('agTmr'),addDays(S.today,1));
+  $('modeLocal').setAttribute('aria-pressed',S.mode==='local');
+  $('modeCloud').setAttribute('aria-pressed',S.mode==='cloud');
+  $('cfgToggle').hidden=S.mode==='local';
+  if(S.mode==='local')$('cfg').hidden=true;
+  let host='';try{host=new URL(S.cfg.base).host}catch(_){host=S.cfg.base}
+  $('modeNote').textContent=S.mode==='local'?'本地规则解析。登录后消息和日程会同步至账号服务。'
+    :S.cfg.key?`当前配置：${S.cfg.name||'未命名'} · ${S.cfg.model||'未选模型'}。消息内容会发送到 ${host}。`:'还没有填写 API Key，暂时用规则模拟。';
+  $('log').innerHTML=S.log.length?S.log.map(l=>`<li><span class="t num">${l.t}</span><span>${esc(l.text)}</span></li>`).join(''):'<li><span></span><span style="color:var(--muted)">还没有记录</span></li>';
+}
+function planHtml(m){
+  const pl=m.plan,main=pl.items.find(i=>i.main);
+  let h='<div class="plan"><div class="label">AGENT 识别到</div>'+
+    (pl.err?`<div class="via bad">${esc(pl.err)}。这次用规则模拟。</div>`:`<div class="via">理解方式：${esc(pl.via)}</div>`)+'<div class="chips">'+
+    pl.chips.map(([k,v])=>`<span class="chip"><i>${k}</i>${esc(v)}</span>`).join('')+'</div>';
+  if(main)h+=`<label class="label" for="ti${m.id}">事项名称（可修改）</label><input class="title" id="ti${m.id}" data-title="${m.id}" value="${esc(main.title)}">`;
+  h+='<div class="planLinks"><button class="linkbtn" data-act="revise" data-id="'+m.id+'">核对日期、时间和地点</button></div>';
+  if(main&&!pl.p?.deadline)h+='<button class="meetLink" data-act="meet" data-id="'+m.id+'">和组员找共同空档 <span>→</span></button>';
+  if(pl.items.length)h+='<div class="label">安排方案</div><ul class="plan-items">'+pl.items.map(i=>
+    `<li><span class="dot ${i.kind}"></span><span class="when">${i.kind==='deadline'?fd(fromYmd(i.date))+' '+ft(i.start):slotTxt(i)}</span><span>${i.kind==='deadline'?'截止线':''}</span></li>`).join('')+'</ul>';
+  if(pl.notes.length)h+='<ul class="notes">'+pl.notes.map(n=>`<li>${esc(n)}</li>`).join('')+'</ul>';
+  if(pl.conflicts.length){
+    h+='<div class="clash"><div><strong>时间冲突：</strong>'+pl.conflicts.map(c=>`「${esc(c.title)}」${ft(c.start)}–${ft(c.end)}`).join('、')+'</div>';
+    if(pl.alt)h+=`<div>最近的空档：${slotTxt(pl.alt)}</div>`;
+    h+=`<div>可以这样回复对方：</div><p class="reply">${esc(pl.reply)}</p><div><button class="linkbtn" data-act="copy" data-id="${m.id}">复制回复</button></div></div>`;
+    h+='<div class="acts">'+(pl.alt?`<button class="btn primary" data-act="accept" data-alt="1" data-id="${m.id}">改到建议时间</button>`:'')+
+      `<button class="btn" data-act="accept" data-id="${m.id}">仍按原时间排入</button><button class="btn ghost" data-act="ignore" data-id="${m.id}">忽略</button></div>`;
+  }else if(pl.items.length){
+    h+=`<div class="acts"><button class="btn primary" data-act="accept" data-id="${m.id}">排入日程</button><button class="btn ghost" data-act="ignore" data-id="${m.id}">忽略</button></div>`;
+  }else h+=`<div class="acts"><button class="btn ghost" data-act="ignore" data-id="${m.id}">忽略</button></div>`;
+  return h+'</div>';
+}
+function renderMsgs(){
+  $('pending').textContent=S.msgs.filter(m=>m.status==='new'||m.status==='proposed').length+' 条待处理';
+  $('simBtn').disabled=!S.pool.length;
+  $('simBtn').textContent=S.pool.length?'模拟收到新消息':'示例消息已发完';
+  $('msgs').innerHTML=S.msgs.map(m=>{
+    let tail='';
+    if(m.status==='new')tail=`<div class="acts"><button class="btn primary" data-act="run" data-id="${m.id}">让 Agent 安排</button><button class="btn ghost" data-act="ignore" data-id="${m.id}">忽略</button></div>`;
+    else if(m.status==='thinking')tail=`<div class="thinking"><span class="pulse"></span>${cloudReady()?esc(S.cfg.model):'规则引擎'}正在读取消息，对照现有日程…</div>`;
+    else if(m.status==='proposed')tail=planHtml(m);
+    else if(m.status==='poll')tail=`<div class="state">已发起邀约<button class="linkbtn" data-act="track" data-id="${m.id}">查看小组进度</button><button class="linkbtn" data-act="restore" data-id="${m.id}">重新处理</button></div>`;
+    else if(m.status==='done')tail=`<div class="state">已排入：${esc(m.result.title)} · ${slotTxt(m.result)}<button class="linkbtn" data-act="show" data-id="${m.id}">在周历中查看</button></div>`;
+    else tail=`<div class="state mute">已忽略<button class="linkbtn" data-act="restore" data-id="${m.id}">恢复</button></div>`;
+    return `<article class="msg ${m.status}"><div class="meta"><span class="app">${esc(m.app)}</span><b>${esc(m.from)}</b><span>${esc(m.time)}</span></div><p class="body">${esc(m.text)}</p>${tail}</article>`;
+  }).join('');
+}
+function renderPop(){
+  const host=$('popHost');
+  if(!S.pop){host.innerHTML='';return}
+  const v=S.events.find(e=>e.id===S.pop.id); if(!v){S.pop=null;host.innerHTML='';return}
+  const x=Math.min(S.pop.x,innerWidth-256),y=Math.min(S.pop.y,innerHeight-280);
+  host.innerHTML=`<div class="pop" role="dialog" aria-label="日程详情" style="left:${Math.max(8,x)}px;top:${Math.max(8,y)}px"><h3>${esc(v.title)}</h3>`+
+    `<p class="num">${fd(fromYmd(v.date))} ${v.kind==='deadline'?ft(v.start)+' 截止':ft(v.start)+'–'+ft(v.end)}</p>`+
+    (v.loc?`<p>地点：${esc(v.loc)}</p>`:'')+`<p>来源：${esc(v.src)}${v.byAgent?'（Agent 排入）':''}</p>`+
+    (v.messageId&&S.msgs.some(m=>m.id===v.messageId)?'<p class="source">'+esc(S.msgs.find(m=>m.id===v.messageId).text)+'</p>':'')+
+    `<div class="row">${v.kind!=='deadline'?'<button class="btn" data-act="edit">编辑</button>':''}<button class="btn danger" data-act="del" data-id="${v.id}">删除</button><button class="btn" data-act="closepop">关闭</button></div></div>`;
+}
+function render(){saveState();renderCal();renderSide();renderMsgs();renderPop();if(S.flash){const f=S.flash;setTimeout(()=>{if(S.flash===f)S.flash=null},1500)}}
+
+/* ================= 系统通知导入 ================= */
+const notificationKeys=new Set();
+let notificationBusy=false;
+async function importNotifications(){
+  if(notificationBusy)return;
+  notificationBusy=true;
+  const workspaceMessages=S.msgs;
+  const button=$('notifyBtn'),status=$('notifyStatus');
+  button.disabled=true;status.textContent='正在读取系统通知…';
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),35000);
+  try{
+    const r=await fetch(RELAY+'/notifications',{signal:ctl.signal,cache:'no-store'});
+    if(!r.ok)throw await fail(r);
+    const payload=await r.json();
+    if(!Array.isArray(payload.notifications))throw new Error('通知服务返回格式异常');
+    if(S.msgs!==workspaceMessages)return;
+    let added=0;
+    for(const n of payload.notifications){
+      if(!Array.isArray(n.texts))continue;
+      const texts=n.texts.filter(t=>typeof t==='string'&&t.trim());
+      if(!texts.length)continue;
+      const key=JSON.stringify([n.app,n.id,n.created_at,texts]);
+      if(S.msgs.some(m=>m.sourceId==='notification:'+key))continue;
+      notificationKeys.add(key);
+      S.msgs.unshift({id:S.uid++,sourceId:'notification:'+key,app:String(n.app||'系统通知'),from:texts.length>1?texts[0]:'通知中心',
+        text:texts.join('\n'),time:'刚刚导入',status:'new',plan:null});
+      added++;
+    }
+    status.textContent=added?'已导入 '+added+' 条通知，请在收件箱选择是否交给 Agent。':'没有新的文字通知（已导入的通知不会重复添加）。';
+    if(added){addLog('从系统通知导入 '+added+' 条消息');render();$('msgs').scrollTop=0}
+  }catch(e){
+    status.textContent=e.name==='AbortError'?'读取超时，请运行通知读取测试检查权限。':
+      e instanceof TypeError?'连接不上本机服务，请先双击「启动转发服务.bat」。':e.message;
+  }finally{clearTimeout(timer);button.disabled=false;notificationBusy=false}
+}
+
+/* ================= 事件绑定 ================= */
+function setStatus(t,c){const el=$('cfgStatus');el.textContent=t;el.className='cfg-status '+(c||'')}
+function openCfg(show){
+  $('cfg').hidden=!show;
+  if(show){
+    $('cfgProf').innerHTML=S.profiles.map((p,i)=>`<option value="${i}"${i===S.active?' selected':''}>${esc(p.name||'未命名')}${p.key?'':'（未填 Key）'}</option>`).join('');
+    $('cfgName').value=S.cfg.name||'';$('cfgBase').value=S.cfg.base;$('cfgKey').value=S.cfg.key;fillModels();setManual(false);setStatus('');
+  }
+}
+function useProfile(i){S.active=i;S.cfg=S.profiles[i];persist();openCfg(true);renderSide()}
+function addProfile(){
+  saveCfg();
+  S.profiles.push({name:'新配置 '+(S.profiles.length+1),base:'',model:'',key:''});
+  useProfile(S.profiles.length-1);setManual(true);$('cfgName').focus();$('cfgName').select();
+  setStatus('填好名称、接口地址、模型和 Key 后点保存');
+}
+function delProfile(){
+  if(S.profiles.length<2){setStatus('至少保留一个配置','bad');return}
+  const n=S.cfg.name||'未命名';S.profiles.splice(S.active,1);
+  useProfile(Math.min(S.active,S.profiles.length-1));setStatus(`已删除「${n}」`,'ok');
+}
+function fillModels(){
+  const ds=/deepseek/i.test(S.cfg.base||'')?['deepseek-flash','deepseek-v4-pro']:[];
+  const ids=[...new Set([S.cfg.model,...(S.cfg.models||[]),...ds].filter(Boolean))];
+  $('cfgModelSel').innerHTML=ids.map(id=>`<option value="${esc(id)}"${id===S.cfg.model?' selected':''}>${esc(id)}</option>`).join('');
+  $('cfgModel').value=S.cfg.model;
+}
+function setManual(on){
+  $('cfgModel').hidden=!on;$('cfgModelSel').hidden=on;$('cfgModelSel').style.display=on?'none':'';
+  $('cfgManual').textContent=on?'从列表选择':'手动填写';
+  if(on){$('cfgModel').value=$('cfgModelSel').value;$('cfgModel').focus()}
+}
+async function loadModels(quiet){
+  saveCfg();
+  if(!S.cfg.key){if(!quiet)setStatus('请先填写 API Key','bad');return}
+  if(!quiet)setStatus('正在获取模型列表…');
+  try{
+    const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),60000);
+    let r;try{r=await api('/models',{signal:ctl.signal,headers:{'Authorization':'Bearer '+S.cfg.key}})}finally{clearTimeout(timer)}
+    if(!r.ok)throw await fail(r);
+    const ids=((await r.json()).data||[]).map(m=>m&&m.id).filter(Boolean);
+    if(!ids.length)throw new Error('接口没有返回模型列表');
+    S.cfg.models=ids;persist();
+    setManual(false);fillModels();
+    if(!quiet)setStatus(`找到 ${ids.length} 个模型，已放进下拉列表`,'ok');
+  }catch(e){
+    if(!quiet)setStatus(e.message,'bad');
+  }
+}
+function saveCfg(){
+  S.cfg.name=$('cfgName').value.trim()||'未命名';
+  S.cfg.base=$('cfgBase').value.trim()||'https://api.deepseek.com';
+  S.cfg.model=($('cfgModel').hidden?$('cfgModelSel').value:$('cfgModel').value.trim())||(/deepseek/i.test(S.cfg.base)?'deepseek-flash':'');
+  S.cfg.key=$('cfgKey').value.trim();
+  persist();
+}
+async function testCfg(){
+  saveCfg();
+  if(!S.cfg.key){setStatus('请先填写 API Key（学校接口如果不需要 Key，随便填几个字符即可）','bad');return}
+  if(!S.cfg.model){setStatus('请先选择或手动填写模型名','bad');return}
+  setStatus('正在连接…');
+  try{await chat([{role:'user',content:'回复"好"'}],8);await loadModels(true);setStatus(`连接成功，${S.cfg.model} 可用`+(S.cfg.relay?'（经本机转发）':''),'ok')}
+  catch(e){setStatus(e.message,'bad')}
+  renderSide();
+}
+function boot(){
+  let restored=false;
+  try{restored=!demo&&restoreState()}catch(e){console.error(e);alert('无法恢复日程存档，已停止初始化以保护原数据。');throw e}
+  if(!restored){
+  seed();
+  if(!demo){runAgent(S.msgs[3],true);accept(S.msgs[3],false,false);}   // 备忘已由 Agent 排好
+  runAgent(S.msgs[0],true);                                  // 第一条消息已给出方案，等待确认
+  S.flash=null;S.monday=mondayOf(fromYmd(S.msgs[0].plan.items[0].date));
+  }
+  render();
+  const first=demo?Math.max(480,1050-Math.floor(($('calScroll').clientHeight||480)/HH)*60):480;
+  $('calScroll').scrollTop=Math.max(0,top(first)-12);
+
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('[data-act]');
+    if(!b){if(S.pop&&!e.target.closest('.pop')){S.pop=null;renderPop()}return}
+    const act=b.dataset.act,id=+b.dataset.id,msg=S.msgs.find(m=>m.id===id);
+    if(act==='loadDemo'){
+      if(!confirm('载入示例会替换当前工作区，已登录时也会同步。请先导出备份，是否继续？'))return;
+      Object.assign(S,{now:new Date(),events:[],msgs:[],pool:[],log:[],uid:1,pop:null,flash:null});S.today=sod(S.now);S.monday=mondayOf(S.today);seed();render();return;
+    }
+    else if(act==='revise'){workspace.revise(msg);return}
+    else if(act==='meet'){workspace.open(msg);return}
+    else if(act==='track'){workspace.track(msg.pollId);return}
+    else if(act==='edit'){$('editEvent').click();S.pop=null;renderPop();return}
+    else if(act==='mode'){S.mode=b.dataset.mode;addLog(`切换到${modeName()}`);if(S.mode==='cloud'&&!S.cfg.key)openCfg(true)}
+    else if(act==='notifications'){importNotifications();return}
+    else if(act==='cfg'){openCfg($('cfg').hidden);return}
+    else if(act==='cfgtest'){testCfg();return}
+    else if(act==='cfgadd'){addProfile();return}
+    else if(act==='cfgdel'){delProfile();return}
+    else if(act==='cfgmodels'){loadModels(false);return}
+    else if(act==='cfgmanual'){setManual($('cfgModel').hidden);return}
+    else if(act==='week'){const d=+b.dataset.d;S.monday=d?addDays(S.monday,7*d):mondayOf(S.today)}
+    else if(act==='run'){runAgent(msg);return}
+    else if(act==='accept'){accept(msg,!!b.dataset.alt,false);if(msg.status==='done')workspace.reveal(msg.result)}
+    else if(act==='ignore'){msg.status='ignored';addLog(`忽略了来自「${msg.from}」的消息`)}
+    else if(act==='restore'){msg.status='new';msg.plan=null}
+    else if(act==='show'){S.monday=mondayOf(fromYmd(msg.result.date));S.flash=msg.result.id;workspace.reveal(msg.result)}
+    else if(act==='copy'){
+      const done=()=>{b.textContent='已复制'};
+      try{navigator.clipboard.writeText(msg.plan.reply).then(done,()=>{b.textContent='复制失败，请手动选中文字'})}catch(_){b.textContent='复制失败，请手动选中文字'}
+      return;
+    }
+    else if(act==='sim'){
+      const m=S.pool.shift();if(!m)return;S.msgs.unshift(m);addLog(`收到「${m.from}」的新消息`);
+      if(S.auto){runAgent(m);return}
+    }
+    else if(act==='ev'){const r=b.getBoundingClientRect();S.pop={id,x:r.right+8,y:r.top};renderPop();return}
+    else if(act==='del'){const v=S.events.find(x=>x.id===id);S.events=S.events.filter(x=>x.id!==id);S.pop=null;for(const m of S.msgs)if(m.result?.id===id){m.status='new';m.plan=null;delete m.result}if(v)addLog(`删除了「${v.title}」`)}
+    else if(act==='closepop')S.pop=null;
+    render();
+  });
+  $('cfgProf').addEventListener('change',e=>useProfile(+e.target.value));
+  $('cfg').addEventListener('submit',e=>{e.preventDefault();saveCfg();openCfg(true);
+    setStatus(S.cfg.model?'已保存':'已保存，但还没有选模型',S.cfg.model?'ok':'bad');
+    if(S.cfg.key&&S.mode!=='cloud'){S.mode='cloud';addLog('切换到云端模型')}render()});
+  document.addEventListener('input',e=>{
+    const id=e.target.dataset&&e.target.dataset.title;if(!id)return;
+    const m=S.msgs.find(x=>x.id===+id),it=m&&m.plan.items.find(i=>i.main);
+    if(it){
+      it.title=e.target.value.trim()||'未命名事项';
+      const deadline=m.plan.items.find(i=>i.kind==='deadline');
+      if(deadline)deadline.title=it.title+' 截止';
+      saveState();renderCal();
+    }
+  });
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.pop){S.pop=null;renderPop()}});
+  $('autoSw').addEventListener('change',e=>{
+    S.auto=e.target.checked;addLog(S.auto?'开启自动排入':'关闭自动排入');
+    if(S.auto)S.msgs.filter(m=>m.status==='new').forEach(m=>runAgent(m));
+    render();
+  });
+  $('composer').addEventListener('submit',e=>{
+    e.preventDefault();const t=$('draft').value.trim();if(!t)return;
+    const m={id:S.uid++,app:'备忘',from:'我',text:t,time:'刚刚',status:'new',plan:null};
+    S.msgs.unshift(m);$('draft').value='';$('msgs').scrollTop=0;runAgent(m);
+  });
+  $('draft').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))$('composer').requestSubmit()});
+}
+boot();
+const emptyWorkspace=()=>({version:1,events:[],msgs:[],pool:[],log:[],uid:1,mode:'local',auto:false});
+const applyWorkspace=data=>{
+  DailyAssignStore.validate(data);
+  Object.assign(S,data,{pop:null,flash:null});
+  S.now=new Date();S.today=sod(S.now);S.monday=mondayOf(S.today);
+  for(const m of S.msgs)if(m.status==='thinking'||(m.status==='proposed'&&m.plan?.basis_day!==ymd(S.today))){m.status='new';m.plan=null}
+  render();
+};
+DailyAssignTools.create({state:S,render,save:saveState,ymd});
+const syncClient=demo?null:DailyAssignSync.create({snapshot:()=>DailyAssignStore.snapshot(S),apply:applyWorkspace,scope:DailyAssignStore.scope,empty:emptyWorkspace});
+
+const workspace=DailyGroup({S,demo,syncClient,render,renderCal,settle,planFrom,ymd,ft,fd,fromYmd,addDays,mondayOf,esc,top,addLog});
+if(demo)return;
+/* WECHAT_LOCAL_RECEIVER_V1 */
+let wxCursor=0;
+wechatEnabled.checked=localStorage.getItem('wechatEnabled')==='true';
+wechatEnabled.onchange=()=>{localStorage.setItem('wechatEnabled',String(wechatEnabled.checked));wechatStatus.textContent=wechatEnabled.checked?'等待连接采集器':'已暂停接收'};
+async function receiveWeChat(){
+  if(!wechatEnabled.checked||!['localhost','127.0.0.1',''].includes(location.hostname)||syncClient.isBusy()){setTimeout(receiveWeChat,1000);return}
+  const receivingMessages=S.msgs;
+  try{
+    const response=await fetch('http://localhost:8788/messages?after='+wxCursor,{signal:AbortSignal.timeout(5000)});
+    if(!response.ok)throw new Error('HTTP '+response.status);
+    const data=await response.json();if(S.msgs!==receivingMessages||!wechatEnabled.checked)return;let count=0;
+    wechatStatus.textContent='采集器已连接，监听状态请查看控制页';
+    for(const m of data.messages){
+      const message=DailyAssignStore.wechatMessage(m,S.uid);
+      if(S.msgs.some(x=>x.sourceId===message.sourceId)){wxCursor=m.id;continue}
+      S.uid++;S.msgs.unshift(message);
+      wxCursor=m.id;count++;
+    }
+    if(count){addLog('收到 '+count+' 条微信记录（待确认）');render()}
+  }catch(e){wechatStatus.textContent='采集器未连接：请安装并启动 wechat_listener，再在控制页开始监听'}
+  finally{setTimeout(receiveWeChat,1000)}
+}
+receiveWeChat();
+
+})();
+</script>
+</body>
+</html>
